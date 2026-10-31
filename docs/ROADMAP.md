@@ -716,14 +716,18 @@ flowchart LR
    FrameMaker, WordPerfect and Nisus Writer handle page styles and
    sections, headers and footers, notes and fields, brought to the owner
    as decisions. Columns were designed in M2 (review 30dmn1js).
+   The owner settled the design in review 65vs1375 (ARCHITECTURE.md
+   section 6, "Write's pages, notes and fields").
 2. **W2, sections and page styles** (`canvas`, `story`):
-   - a section starts a new page style;
-   - first, left and right pages;
-   - page numbers that restart and take their own form (i, ii, 1, 2);
+   - page styles chained by "next style", and breaks that start a named
+     page style;
+   - first, left and right pages, their sides by number;
+   - page numbers that restart, in their page style's form (i, ii, 1, 2);
    - masters on the canvas, which headers and footers live on.
 3. **W3, headers and footers:**
-   - a story on each page style's master, edited in place;
-   - running heads taken from the current heading;
+   - a story on each page style's master, edited in place, and in a view
+     of the master pages;
+   - running heads by the book designers' spread rule;
    - the page number and the page count.
 4. **W4, footnotes and endnotes:**
    - notes anchored in the text, set at the foot of the page where their
@@ -779,6 +783,9 @@ Noted for after M1, not yet planned:
   some Arabic letters in the exit document's PDF, which pdftotext reads
   correctly.
 - **UX design opens F5** (project owner, 2026-10-22, review v0qk8k5d).
+- **Mail merge,** once records exist: fields in a letter filled from a
+  records table, and perhaps from a sheet's rows (raised by the project
+  owner, 2026-10-31, review 65vs1375).
 - **zune-jpeg 0.5.16,** taken when it's released, for its fix of the panic
   a damaged JPEG causes in its AVX2 code, which its third release
   candidate has (project owner, 2026-10-28, review 7fnfdhb5).

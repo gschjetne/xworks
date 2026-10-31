@@ -867,6 +867,62 @@ QuarkXPress, with CSS as what not to do:
   style, a style up its chain, a part, or the defaults. The six
   stylesheets define their faces and colours as parts.
 
+**Write's pages, notes and fields** (project owner, 2026-10-31, review
+65vs1375), after research across Word, Writer, Pages, InDesign,
+FrameMaker, WordPerfect, Nisus Writer, Scrivener, TeX and LaTeX, CSS's
+paged media and the Chicago Manual of Style. One principle runs through
+it: a page's body never depends on what's on that page, so where a page
+breaks still depends only on what's before it.
+- **Page styles chain, as Writer's do.** Each names the page style that
+  follows it, as a first page is followed by body pages. A break, on a
+  paragraph or in its paragraph style, starts the next page in a named
+  page style, and may restart the numbers. The numbers' form (1, i, A) is
+  the page style's. "Section" stays the heading's word (review pysc65hp),
+  so the interface speaks of page breaks and page styles.
+- **Sides go by number:** odd numbers on the right, so restarting at an
+  even number puts a page on the left, or inserts a blank page before a
+  start that must be right-hand.
+- **Masters:** a page style's masters hold its headers and footers,
+  edited in place on any page, or in a view of the master pages, as
+  InDesign and FrameMaker have. There are no per-page overrides.
+- **The body never moves:** a header grows up into the margin and a
+  footer down, and text past the paper's edge is marked.
+- **Running heads follow the book designers' spread rule:** the first
+  heading on a left-hand page, the last on a right-hand one, or else the
+  one in effect. Pages before any heading show nothing.
+- **A header is one story,** in a Header or Footer style whose centre and
+  end stops follow the margins, aligned to the outside edge on two-sided
+  pages.
+- **The six stylesheets get page styles:** Neutral numbers its pages at
+  the foot, so Markdown files print with numbers; Book sets two-sided A5
+  with chapters on right-hand pages, the book's title on left-hand pages
+  and the chapter on right-hand ones; Literary as Book with chapters on
+  the next page; Modern the title and "3 of 12" in the footer; Technical
+  the current Heading 1 in the header; Manuscript "Title / 3" from page 2.
+- **A note is held by its paragraph:** a small story, named by a mark in
+  the text as a picture is, living and dying with its mark.
+- **Note series are named parts of the stylesheet,** Footnotes and
+  Endnotes in every sheet. A document may hold both, and converting a
+  note changes its series. A series holds its numbering and when it
+  restarts, where its notes go, its styles and separators, and how much
+  of a page its notes may take.
+- **Values that depend on the page settle where their line lands:** a
+  per-page note number or a page field in the text takes its page's
+  value, and the rest of its paragraph is laid out again. The canvas's
+  contract gains two stated exceptions: a paragraph's layout may depend
+  on its page, for these values; and pages before an edit may move when
+  a page count in the body text gains a digit.
+- **In the draft view,** a note opens as an inset block under its
+  paragraph, from its mark, with Show All Notes.
+- **A field is a formula in the shared language,** one character in the
+  text, computed whenever it's laid out and never stored: `PAGE()`,
+  `PAGES()`, `TODAY()`, `TITLE()`, `HEADING(1)`, `SUM(Amount)`.
+- **Insert Date makes plain text,** with a date that updates and the
+  document's date as choices.
+- **A formula in text names a table's cells as a sheet does:** a column
+  by its header (`SUM(Amount)`), a crossing (`Amount:Rent`), positions
+  (`B3`, `B2..B5`), and another table by name (`Expenses::Amount`).
+
 **What M2's stage 9 built** (a document's own styles). The choices below
 are the stage's own, open to the owner's review unless marked settled.
 
