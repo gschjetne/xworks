@@ -744,6 +744,11 @@ flowchart LR
 
 **Exit**, when both lines are done.
 
+### Progress
+
+- **W1 is done** (2026-10-31): the owner settled Write's pages, notes and
+  fields in review 65vs1375 (ARCHITECTURE.md section 6).
+
 ### Exit criteria
 
 - **CSV:** a file opened, edited and saved is the same where it wasn't
