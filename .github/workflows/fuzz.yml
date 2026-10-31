@@ -31,6 +31,7 @@ jobs:
           - hyphenation_patterns
           - markdown_file
           - paragraph
+          - paragraph_settings
           - picture_gif
           - picture_jpeg
           - picture_png
