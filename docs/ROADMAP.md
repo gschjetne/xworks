@@ -615,6 +615,156 @@ exit criterion holds:
 - The owner uses it live on Linux and Windows: writes a Markdown file and a
   document with images, quits, reopens and prints.
 
+## M3: Calculation, the grid and Write
+
+*Plan settled by the project owner in review 9ddepzez (2026-10-31).* The
+owner chose:
+- **Scope:** calculation and the grid, and Write, at once, in two lines
+  of stages.
+- **Proof:**
+  - for the grid, CSV and TSV files opened and saved as themselves, as
+    Markdown files are, beside sheets of formulas in `.xw` files;
+  - for Write, a long document written in it, saved, reopened and
+    printed, and Markdown's footnotes as real ones.
+- **Syntax:** Improv's references with Excel's functions
+  ([ARCHITECTURE.md](ARCHITECTURE.md) section 7).
+- **Functions:** a core of about a hundred, the most used: arithmetic,
+  statistics, logic, text, dates and lookups, each as data with its tests.
+- **Research and design first,** in each line.
+- **Pace:** as M2, several stages at once, by agents in separate
+  worktrees, each stage with its plan and reviews.
+
+M3 builds the last foundation track, F6 Calculation, with what proves it:
+F1's chunked tables and S3 Grid's first stages, and CSV files as
+themselves. Beside it, T1 Write starts on M2's documents, with what a
+report or a book needs from its pages. **Not in M3:** fuller tables,
+floats, cross-references, comments and tracked changes, which Write takes
+up in M4; records, models and slides; and xlsx and docx, which are the
+interchange track's (L1).
+
+### Stages
+
+Both lines change the file. They share schema 4, and M1's and M2's files
+upgrade as they open.
+
+```mermaid
+flowchart LR
+  c1["C1 Research and design"]
+  c2["C2 Values and formulas"]
+  c3["C3 Chunked tables"]
+  c4["C4 The grid"]
+  c5["C5 The sheet's window"]
+  c6["C6 CSV and TSV"]
+  c7["C7 Storage and budgets"]
+  w1["W1 Research and design"]
+  w2["W2 Sections and page styles"]
+  w3["W3 Headers and footers"]
+  w4["W4 Notes"]
+  w5["W5 Columns"]
+  w6["W6 Fields"]
+  x["Exit"]
+
+  c1 --> c2 & c3 & c6
+  c2 & c3 --> c4
+  c4 --> c5 & c7
+  w1 --> w2 & w4
+  w2 --> w3 & w5
+  w3 & c2 --> w6
+  c5 & c6 & c7 & w4 & w5 & w6 --> x
+```
+
+**Calculation and the grid:**
+
+1. **C1, research and design,** as stages 1 and 9 of M2 were: how Excel,
+   Numbers, LibreOffice and Google Sheets, Lotus 1-2-3, Quattro Pro,
+   ClarisWorks and FileMaker, and Improv and Quantrix handle the formula
+   language, the sheet's window and how cells are edited, filling, number
+   formats, and dates, times and durations. It's brought to the owner as
+   decisions before anything is built.
+2. **C2, values and formulas** (`calc`):
+   - typed values, the parser, types checked, evaluation and errors;
+   - the function library as data, its tests made from it;
+   - the parser fuzzed;
+   - where their meanings agree, results checked against LibreOffice
+     Calc, run as an oracle, as libdecNumber checked the decimals.
+3. **C3, chunked tables** (`doc`, `store`): millions of cells in chunks,
+   and the operations that set cells and insert and delete rows and
+   columns. They invert and rebase as the story's do.
+4. **C4, the grid** (a new `grid` crate):
+   - references by position that follow rows and columns as they're
+     inserted and deleted;
+   - the dependency graph;
+   - incremental recalculation on the worker pool, the same every run;
+   - cycles as errors.
+5. **C5, the sheet's window:**
+   - the grid view, cell editing and a formula bar;
+   - selection and filling;
+   - row and column sizes, and number formats;
+   - a million rows scrolled within budget;
+   - a sheet printed as pages.
+6. **C6, CSV and TSV files as themselves:**
+   - read, edited, and written back byte for byte where untouched;
+   - their delimiter, quoting and encoding found and kept;
+   - fuzzed.
+7. **C7, storage and budgets:** a sheet of a million filled cells opened
+   in 300 ms, and an edit recalculated within a frame, measured and in
+   the harness.
+
+**Write:**
+
+1. **W1, research and design:** how Word, Pages, Writer, InDesign,
+   FrameMaker, WordPerfect and Nisus Writer handle page styles and
+   sections, headers and footers, notes and fields, brought to the owner
+   as decisions. Columns were designed in M2 (review 30dmn1js).
+2. **W2, sections and page styles** (`canvas`, `story`):
+   - a section starts a new page style;
+   - first, left and right pages;
+   - page numbers that restart and take their own form (i, ii, 1, 2);
+   - masters on the canvas, which headers and footers live on.
+3. **W3, headers and footers:**
+   - a story on each page style's master, edited in place;
+   - running heads taken from the current heading;
+   - the page number and the page count.
+4. **W4, footnotes and endnotes:**
+   - notes anchored in the text, set at the foot of the page where their
+     mark falls, and continued on the next page when they're long;
+   - numbered by page, section or document;
+   - where a page breaks still depends only on what's before it;
+   - Markdown's footnotes read and written as real notes, where M2 kept
+     them as source.
+5. **W5, columns,** as M2 settled them: balanced, with styles that span
+   them and column breaks.
+6. **W6, fields:**
+   - page, page count, date, title and the current heading;
+   - formulas in text, such as a table's sum, once C2 has the language.
+
+**Exit**, when both lines are done.
+
+### Exit criteria
+
+- **CSV:** a file opened, edited and saved is the same where it wasn't
+  edited.
+- **Formulas:** they compute as their spec cases say, exactly, and agree
+  with LibreOffice where meanings coincide.
+- **Write's pages:** sections, headers and footers, notes, columns and
+  fields lay out, draw and print the same on every platform, against
+  approved goldens.
+- **Markdown's footnotes** read and write back as themselves.
+- **Budgets:**
+  - a million filled cells open in 300 ms;
+  - an edit recalculates within a frame;
+  - a 500-page document with notes, headers and columns holds the
+    budgets 500 pages hold today.
+- **Operations:** every new operation inverts and rebases, and older
+  files open.
+- **The windows:** the sheet's window and Write's additions follow
+  approved designs, with a session for each piece.
+- **Live use:**
+  - the owner keeps something live in a sheet, a budget or a list: types
+    formulas, saves, quits, reopens and prints;
+  - the owner writes a document with sections, headers, notes and page
+    numbers, and prints it.
+
 ## Later
 
 Noted for after M1, not yet planned:

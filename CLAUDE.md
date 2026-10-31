@@ -16,7 +16,8 @@ office suite built from scratch to be usable, fast and correct.
 
 M0 (architecture), M1 (the walking skeleton) and M2 (foundations for
 documents) are done. Each crate's `lib.rs` states its contract, and
-ARCHITECTURE.md section 3 sums them up. M3 is being planned
+ARCHITECTURE.md section 3 sums them up. M3 (calculation, the grid and
+Write, in two lines of stages) is under way
 ([docs/ROADMAP.md](docs/ROADMAP.md)).
 
 The tests lay text out in the bundled fonts, which aren't committed. Fetch

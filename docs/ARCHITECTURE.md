@@ -1540,8 +1540,33 @@ own, open to the owner's review unless marked settled.
 
 One formula language serves every track: sheet cells, model formulas,
 database computed fields and queries, and fields in text. Each track binds
-names differently (`B7`, `Revenue[Q3]`, `Order.Total`); the parser, type
+names differently (`B7`, `Revenue:Q3`, `Order.Total`); the parser, type
 checker, evaluator and function library are shared.
+
+**The syntax is Improv's references with Excel's functions** (project
+owner, 2026-10-31, review 9ddepzez). It has to carry over to models, so
+its references are Improv's, as Improv's Handbook (chapter 8) has them.
+`:` joins items from different categories, so ranges are written `..`:
+
+| Form | In a model | In a sheet |
+|---|---|---|
+| Where items cross | `Sales:East` | `Price:2024`, by the sheet's header row and column |
+| A range | `Q1..Q4` | `A1..B3` |
+| An item in a group | `Current Assets.Equipment` | |
+| A position | `Years[1]`, `Balance:XACT[PREV]` | `B7`, `$B$7` |
+| Another sheet | `Balance Sheet::Equipment` | `Budget::B7` |
+
+- **Functions keep Excel's names and meanings.** Improv's and 1-2-3's
+  names are aliases, and a leading `@` is accepted.
+- **Excel's spellings are accepted** as typed or pasted, and shown in
+  ours: `A1:B3` as `A1..B3`, `Budget!B7` as `Budget::B7`.
+- **Where our types read a formula differently from Excel,** it's
+  refused with a message and a fix, never given a silently different
+  answer: "A date minus a date is a duration; DAYS(A2, A1) gives a
+  number."
+- **M3's research settles the rest:** separators by locale, whole rows
+  and columns, arrays that spill, and which of Improv's `In` clauses,
+  recurrences and `//` comments carry over to sheets.
 
 **Typed values.** A value is one of: number, text, boolean, date, time,
 date-time, duration, error, empty, or array. Dates are dates, not serial
