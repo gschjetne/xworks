@@ -77,6 +77,9 @@ These were settled in review session pamnqej6 (project owner, 2026-10-18):
   product requirement (section 4).
 - **Markdown files open and save as themselves,** early, in the Story track,
   while the story stays structure-only (section 6).
+- **CSV and TSV files open and save as themselves** in M3, as Markdown
+  files do, beside sheets of formulas in `.xw` files (project owner,
+  2026-10-31, review 9ddepzez).
 
 ## 3. System overview
 
