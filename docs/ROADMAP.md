@@ -617,7 +617,7 @@ exit criterion holds:
 
 ## M3: Calculation, the grid and Write
 
-*Plan settled by the project owner in review 9ddepzez (2026-10-31).* The
+*Plan approved by the project owner in review 9ddepzez (2026-10-31).* The
 owner chose:
 - **Scope:** calculation and the grid, and Write, at once, in two lines
   of stages.
