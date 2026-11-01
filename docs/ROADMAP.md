@@ -669,7 +669,8 @@ flowchart LR
   c4 --> c5 & c7
   w1 --> w2 & w4
   w2 --> w3 & w5
-  w3 & c2 --> w6
+  c2 --> w3
+  w3 --> w6
   c5 & c6 & c7 & w4 & w5 & w6 --> x
 ```
 
@@ -723,10 +724,14 @@ flowchart LR
      page style;
    - first, left and right pages, their sides by number;
    - page numbers that restart, in their page style's form (i, ii, 1, 2);
-   - masters on the canvas, which headers and footers live on.
-3. **W3, headers and footers:**
-   - a story on each page style's master, edited in place, and in a view
-     of the master pages;
+   - a paragraph crossing into a page of another width set again at that
+     width.
+
+   Its plan, with W4's, was settled in review dkvf0b3a.
+3. **W3, headers and footers**, after W2 and C2's parser, as page numbers
+   and running heads are formula fields (review dkvf0b3a):
+   - masters on the canvas, holding a story for each header and footer,
+     edited in place, and in a view of the master pages;
    - running heads by the book designers' spread rule;
    - the page number and the page count.
 4. **W4, footnotes and endnotes:**

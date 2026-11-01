@@ -882,6 +882,16 @@ breaks still depends only on what's before it.
   page style, and may restart the numbers. The numbers' form (1, i, A) is
   the page style's. "Section" stays the heading's word (review pysc65hp),
   so the interface speaks of page breaks and page styles.
+- **First pages are page styles of their own,** followed by the body's,
+  by the chain alone, with no "first page differs" switch (project owner,
+  2026-11-01, review dkvf0b3a). Left and right pages are a page style's
+  switches: "left-hand pages differ", and mirrored margins.
+- **A paragraph crossing into a page of another width is set again** at
+  that width from the page's first line, as Word and InDesign do
+  (project owner, 2026-11-01, review dkvf0b3a). So a paragraph's layout
+  depends on the widths of the pages it falls on, besides itself, its
+  style and its place; where a page breaks still depends only on what's
+  before it.
 - **Sides go by number:** odd numbers on the right, so restarting at an
   even number puts a page on the left, or inserts a blank page before a
   start that must be right-hand.
