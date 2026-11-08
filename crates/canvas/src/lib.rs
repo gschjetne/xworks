@@ -989,6 +989,43 @@ fn paint_pictures(
     items
 }
 
+/// The numbers of the notes' marks on `lines` of paragraph `p`, drawn with
+/// the first line's top left at `origin`, as its text is: each where its
+/// character stands, raised above the line's baseline, its glyphs in the
+/// document's structure in `block`.
+fn paint_marks(
+    p: &ParagraphLayout,
+    lines: Range<usize>,
+    origin: Point,
+    block: Option<u32>,
+    fonts: &Fonts,
+) -> Vec<Item> {
+    let mut items = Vec::new();
+    if p.marks.is_empty() {
+        return items;
+    }
+    let Some(top) = p.layout.lines.get(lines.start).map(|l| l.top) else {
+        return items;
+    };
+    for line in &p.layout.lines[lines] {
+        for placed in &line.objects {
+            let Some(mark) = p.marks.iter().find(|m| m.offset == placed.offset) else {
+                continue;
+            };
+            let Some(first) = mark.number.lines.first() else {
+                continue;
+            };
+            let at = Point::new(
+                origin.x + placed.x,
+                origin.y + line.baseline - top - mark.rise - first.baseline,
+            );
+            let color = rgb(mark.color);
+            items.extend(mark.number.paint(fonts, at, block, |_| color));
+        }
+    }
+    items
+}
+
 /// The lines through `lines` of `p`'s text where its spans are struck
 /// through, in their text's colour, with the first line's top left at
 /// `at`.
@@ -1140,6 +1177,7 @@ pub fn paint_page(
                     pictures,
                     look,
                 ));
+                front.extend(paint_marks(p, 0..p.layout.lines.len(), at, block, fonts));
             }
             continue;
         }
@@ -1220,6 +1258,7 @@ pub fn paint_page(
             pictures,
             look,
         ));
+        front.extend(paint_marks(p, piece.lines.clone(), at, block, fonts));
     }
     back.extend(front);
     back

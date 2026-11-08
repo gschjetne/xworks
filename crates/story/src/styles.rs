@@ -792,6 +792,16 @@ pub struct NoteSeries {
 }
 
 impl NoteSeries {
+    /// How a note's number, `number` as the series writes it, reads before
+    /// the note's text: "3." for a number, as a numbered list's, but a
+    /// symbol as it is.
+    pub fn marker(&self, number: &str) -> String {
+        match self.numbering {
+            NoteNumbering::Symbols => number.to_string(),
+            NoteNumbering::Numbers(_) => format!("{number}."),
+        }
+    }
+
     /// The program's own footnotes, where neither a document's sheet nor
     /// the program's has any: numbered in figures through the document, at
     /// the foot of the page.

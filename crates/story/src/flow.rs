@@ -102,6 +102,13 @@ pub struct Place {
     /// margins, or a draft's column. Its lines are set to fit it, so a
     /// layout kept for its place is kept for the width it was set at.
     pub body: i64,
+    /// The note it's in, if it's in one.
+    pub note: Option<ObjectId>,
+    /// The numbers of the notes its text's marks name, each with its
+    /// note, in the text's order: counted, never stored (M3's W4), so a
+    /// mark's width, which its number's makes, is laid out again where its
+    /// number changes.
+    pub marks: Vec<(ObjectId, String)>,
 }
 
 impl Place {
@@ -139,12 +146,88 @@ pub struct Flow {
     /// Every container in the story, the story first: while none of them
     /// changes, nor does the flow.
     pub containers: Vec<ObjectId>,
+    /// The notes the story's marks name, in the order of their marks.
+    pub notes: Vec<Numbered>,
+}
+
+/// A note, as the story's marks number it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Numbered {
+    /// The note.
+    pub note: ObjectId,
+    /// The paragraph its mark is in.
+    pub paragraph: ObjectId,
+    /// Its number, as its series writes it: "3", "iv", "†".
+    pub number: String,
 }
 
 /// Every paragraph of `document`'s story, in reading order, with its
 /// place, for a body `width` wide. It walks the tree without recursion,
 /// so a deeply nested document can't exhaust the stack.
 pub fn flow(document: &Document, sheet: &StyleSheet, width: i64) -> Flow {
+    let mut flow = walk(
+        document,
+        sheet,
+        vec![(document.root(), Place::top(width))],
+        true,
+    );
+    quote_edges(&mut flow.entries);
+    flow
+}
+
+/// Note `note`'s blocks, in reading order, each in its place, as an inset
+/// under `base`, the place of the paragraph whose mark names it: indented
+/// by a quote's indent from its text's start, a bar at its edge as a
+/// quote has, and its number, `number` as its series writes it, as the
+/// marker of its first paragraph. Its paragraphs' places name the note.
+pub fn note_flow(
+    document: &Document,
+    sheet: &StyleSheet,
+    note: ObjectId,
+    base: &Place,
+    number: &str,
+) -> Flow {
+    let indent = sheet.blocks.quote_indent;
+    // Under a table's cell, under the whole table.
+    let (x, width) = match &base.cell {
+        Some(cell) => (
+            cell.x - i64::from(cell.column) * cell.width,
+            i64::from(cell.columns) * cell.width,
+        ),
+        None => (base.indent, base.width),
+    };
+    let series = document
+        .block(note)
+        .map_or_else(|| sheet.footnotes(), |b| sheet.series_of(&b.props));
+    let place = Place {
+        indent: x + indent,
+        width: (width - indent).max(1),
+        marker: Some(series.marker(number)),
+        gap: sheet.list(true, None).gap,
+        gutter: x + indent,
+        quotes: {
+            let mut quotes = base.quotes.clone();
+            quotes.push((note, x));
+            quotes
+        },
+        path: base.path.clone(),
+        note: Some(note),
+        ..Place::default()
+    };
+    let mut flow = walk(document, sheet, vec![(note, place)], false);
+    quote_edges(&mut flow.entries);
+    flow
+}
+
+/// The paragraphs from `stack`, its last first, in reading order, with
+/// their places, and the containers that placed them; and with `count`,
+/// the numbers of the notes their marks name.
+fn walk(
+    document: &Document,
+    sheet: &StyleSheet,
+    mut stack: Vec<(ObjectId, Place)>,
+    count: bool,
+) -> Flow {
     let blocks = &sheet.blocks;
     let quote_indent = blocks.quote_indent;
     let padding = blocks.cell_padding;
@@ -162,9 +245,12 @@ pub fn flow(document: &Document, sheet: &StyleSheet, width: i64) -> Flow {
     let mut counters: [i64; 6] = std::array::from_fn(first);
     let mut out: Vec<Entry> = Vec::new();
     let mut containers = Vec::new();
+    let mut notes: Vec<Numbered> = Vec::new();
+    // How many notes of each series, by its ID and name, there have been
+    // since it last started counting again.
+    let mut counts: Vec<((Option<ObjectId>, String), i64)> = Vec::new();
     // The rules met since the last paragraph, which go with the next.
     let mut rules: Vec<Rule> = Vec::new();
-    let mut stack = vec![(document.root(), Place::top(width))];
     while let Some((id, place)) = stack.pop() {
         let Some(object) = document.object(id) else {
             continue;
@@ -197,6 +283,39 @@ pub fn flow(document: &Document, sheet: &StyleSheet, width: i64) -> Flow {
                             place.gutter = place.indent;
                             place.gap = own.gap;
                         }
+                    }
+                    // A section starts: the series that count by section
+                    // count again.
+                    if level == 1 {
+                        counts.retain(|((series, name), _)| {
+                            series_named(sheet, *series, name)
+                                .is_none_or(|n| n.restart != crate::Restart::Section)
+                        });
+                    }
+                }
+                if count && p.has_marks() {
+                    for (_, note) in p.marks() {
+                        let series = document
+                            .block(note)
+                            .map_or_else(|| sheet.footnotes(), |b| sheet.series_of(&b.props));
+                        let key = (series.id, series.name.clone());
+                        let n = match counts.iter_mut().find(|c| c.0 == key) {
+                            Some(c) => {
+                                c.1 += 1;
+                                c.1
+                            }
+                            None => {
+                                counts.push((key, 1));
+                                1
+                            }
+                        };
+                        let number = series.numbering.number(n);
+                        place.marks.push((note, number.clone()));
+                        notes.push(Numbered {
+                            note,
+                            paragraph: id,
+                            number,
+                        });
                     }
                 }
                 out.push(Entry { id, place });
@@ -346,11 +465,25 @@ pub fn flow(document: &Document, sheet: &StyleSheet, width: i64) -> Flow {
     if let Some(last) = out.last_mut() {
         last.place.rules_after = rules;
     }
-    quote_edges(&mut out);
     Flow {
         entries: out,
         containers,
+        notes,
     }
+}
+
+/// The series of `sheet`'s, or the program's it takes, with this ID and
+/// name.
+fn series_named<'a>(
+    sheet: &'a StyleSheet,
+    id: Option<ObjectId>,
+    name: &str,
+) -> Option<&'a crate::NoteSeries> {
+    sheet
+        .notes
+        .iter()
+        .chain([sheet.footnotes(), sheet.endnotes()])
+        .find(|n| n.id == id && n.name == name)
 }
 
 /// Where in `entries`, in reading order, a paragraph or a rule is: rule

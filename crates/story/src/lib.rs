@@ -46,6 +46,13 @@
 //!   at, laid out as an inline object scaled down to fit its paragraph
 //!   ([`ParagraphLayout::pictures`]). A paragraph of one picture alone is
 //!   a figure. [`pictures`] lists those a document shows.
+//! - Notes (M3's W4): a note's mark is an [`OBJECT`] character whose run
+//!   names the note ([`keys::NOTE`]); [`flow`] numbers the marks as it
+//!   reads them, each series counting on its own ([`Flow::notes`],
+//!   [`Place::marks`]), and a mark is laid out as its number, small and
+//!   raised, in its character's place ([`Mark`]); [`note_flow`] lays a
+//!   note's blocks out as an inset under the paragraph whose mark names
+//!   it; [`note_op`] makes one.
 //! - GitHub's strikethrough, a line through text ([`decoration`]), and
 //!   task lists, items with a box in their bullet's place
 //!   ([`Place::task`]); and Markdown a story doesn't hold, kept as it was
@@ -125,6 +132,11 @@
 //!   `stylesheet_update` fuzz target).
 //! - **Pictures** are scaled down to their paragraph's width, their size
 //!   kept within bounds (`tests/pictures.rs`).
+//! - **Notes' numbers are counted, never stored:** marks are numbered in
+//!   reading order, each series on its own, starting again at each
+//!   section where its series says, by document and section so far; a
+//!   paragraph's place holds its marks' numbers, so its layout changes
+//!   only where they do (`tests/notes.rs`).
 //! - **Neutral** lays a story out as M2 did before documents held their
 //!   own styles (`tools/shot/tests/golden.rs`, every M2 scene's golden).
 //!
@@ -143,7 +155,7 @@ pub mod sheet;
 pub mod styles;
 mod update;
 
-pub use flow::{Ancestor, Cell, DEEPEST, Entry, Flow, Place, Rule, flow};
+pub use flow::{Ancestor, Cell, DEEPEST, Entry, Flow, Numbered, Place, Rule, flow, note_flow};
 pub use merge::{Change, changes, merge, merge_used};
 pub use sheet::{NotePlace, NotesSpec, Restart, SheetError, SheetSpec};
 pub use styles::{
@@ -793,6 +805,26 @@ pub struct ParagraphLayout {
     pub figure: bool,
     /// The page it starts, if it starts one; never for a table's cell.
     pub page_break: Option<PageBreak>,
+    /// The notes' marks in its text, in order; its layout's lines say
+    /// where each went.
+    pub marks: Vec<Mark>,
+}
+
+/// A note's mark in a paragraph's text, laid out: its number, small and
+/// raised, standing in its character's place, as a picture does.
+#[derive(Clone, Debug)]
+pub struct Mark {
+    /// The byte offset of its character in the paragraph's text.
+    pub offset: usize,
+    /// The note it names.
+    pub note: ObjectId,
+    /// Its number, laid out in its series' reference style over the text
+    /// it's in.
+    pub number: text::Layout,
+    /// How far its number's baseline is above its line's.
+    pub rise: i64,
+    /// Its number's colour.
+    pub color: Rgb,
 }
 
 impl ParagraphLayout {
@@ -1110,7 +1142,14 @@ pub fn lay_out_from(
     for stop in &mut tabs.stops {
         stop.position -= indents.start;
     }
-    let (pictures, objects) = placed_pictures(paragraph, width);
+    let (pictures, mut objects) = placed_pictures(paragraph, width);
+    let marks = placed_marks(document, paragraph, place, sheet, fonts, &spans, &looks);
+    objects.extend(marks.iter().map(|m| text::Inline {
+        offset: m.offset,
+        width: m.number.lines.first().map_or(0, |l| l.width),
+        height: m.rise + m.number.lines.first().map_or(0, |l| l.ascent),
+    }));
+    objects.sort_by_key(|o| o.offset);
     let layout = text::layout_with(
         fonts,
         &text::Paragraph {
@@ -1198,7 +1237,69 @@ pub fn lay_out_from(
             .is_none()
             .then(|| page_break(paragraph, sheet))
             .flatten(),
+        marks,
     }
+}
+
+/// The notes' marks in `paragraph`'s text, at `place`, which numbers
+/// them, laid out: each its number as its series writes it, in its
+/// series' reference style over its run's, `spans` and `looks` giving
+/// each run's, raised a third of its run's size. A mark `place` doesn't
+/// number, as a paragraph laid out outside its story, shows `*`.
+fn placed_marks(
+    document: &Document,
+    paragraph: &Paragraph,
+    place: &Place,
+    sheet: &StyleSheet,
+    fonts: &Fonts,
+    spans: &[Span],
+    looks: &[Look],
+) -> Vec<Mark> {
+    if !paragraph.has_marks() {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    let mut at = 0;
+    for (k, run) in paragraph.runs.iter().enumerate() {
+        let len = spans.get(k).map_or(0, |s| s.len);
+        if let Some(note) = doc::mark_of(&run.props)
+            && let (Some(span), Some(look)) = (spans.get(k), looks.get(k))
+        {
+            let series = document
+                .block(note)
+                .map_or_else(|| sheet.footnotes(), |b| sheet.series_of(&b.props));
+            let number = place
+                .marks
+                .iter()
+                .find(|(n, _)| *n == note)
+                .map_or("*", |(_, number)| number.as_str());
+            let mut style = span.style.clone();
+            let mut seen = *look;
+            apply(&mut style, &mut seen, &series.reference);
+            let layout = text::layout(
+                fonts,
+                &text::Paragraph {
+                    text: number,
+                    spans: &[Span {
+                        len: number.len(),
+                        style,
+                    }],
+                    direction: None,
+                    align: Align::Start,
+                    width: i64::MAX / 4,
+                },
+            );
+            out.push(Mark {
+                offset: at,
+                note,
+                number: layout,
+                rise: span.style.size / 3,
+                color: seen.color,
+            });
+        }
+        at += len;
+    }
+    out
 }
 
 /// The pictures in `paragraph`'s text, and the objects that stand for
@@ -1429,6 +1530,53 @@ pub enum BlockSpec {
     /// A paragraph with properties of its own, such as a page break: its
     /// style's name, its properties, and its text.
     Styled(String, Props, Vec<(String, Props)>),
+    /// A paragraph with notes: its style's name, its text, and its notes'
+    /// blocks, each note's in turn for each [`OBJECT`] in the text that
+    /// isn't a picture's, which is its mark. A run whose properties set
+    /// [`keys::SERIES`] to "endnotes" makes its marks endnotes'.
+    Noted(String, Vec<(String, Props)>, Vec<Vec<BlockSpec>>),
+}
+
+/// The operation that makes a note in `paragraph` of `document`, its mark
+/// at `offset` with `mark` its character properties: a note of one
+/// paragraph saying `text`, in style `style` if it names one, in `series`
+/// if it names one, else the footnotes. The note and its paragraph take
+/// new IDs from `document`.
+pub fn note_op(
+    document: &mut Document,
+    paragraph: ObjectId,
+    offset: u32,
+    mark: Props,
+    series: Option<ObjectId>,
+    style: Option<ObjectId>,
+    text: &str,
+) -> Op {
+    let note = document.new_id();
+    let first = document.new_id();
+    let mut props = Props::new();
+    if let Some(series) = series {
+        props.insert(keys::SERIES.to_string(), Value::Ref(series));
+    }
+    Op::InsertNote {
+        paragraph,
+        offset,
+        props: mark,
+        objects: vec![
+            (
+                note,
+                Object::Block(Block {
+                    kind: Kind::Note,
+                    parent: paragraph,
+                    children: vec![first],
+                    props,
+                }),
+            ),
+            (
+                first,
+                paragraph_object(note, style, &[(text, Props::new())], Props::new()),
+            ),
+        ],
+    }
 }
 
 /// A document in the stylesheet `spec` gives, whose story holds
@@ -1567,8 +1715,68 @@ fn objects_of(
             let style = style_named(document, style);
             out.push((id, paragraph_object(parent, style, runs, props.clone())));
         }
+        BlockSpec::Noted(style, runs, notes) => {
+            let style = style_named(document, style);
+            let mut paragraph = paragraph_object(parent, style, runs, Props::new());
+            let endnotes = endnotes_of(document);
+            let mut notes = notes.iter();
+            let mut made = Vec::new();
+            if let Object::Paragraph(p) = &mut paragraph {
+                let mut chars = p.text.chars();
+                let mut runs: Vec<Run> = Vec::new();
+                for run in &p.runs {
+                    for _ in 0..run.len {
+                        let c = chars.next();
+                        let mut props = (*run.props).clone();
+                        if c == Some(OBJECT) && picture_of(&props).is_none() {
+                            let series = props.remove(keys::SERIES);
+                            if let Some(blocks) = notes.next() {
+                                let note = document.new_id();
+                                props.insert(keys::NOTE.to_string(), Value::Ref(note));
+                                made.push((note, series.is_some(), blocks));
+                            }
+                        }
+                        runs.push(Run::new(1, props));
+                    }
+                }
+                p.runs = runs;
+            }
+            out.push((id, paragraph));
+            for (note, endnote, blocks) in made {
+                let mut props = Props::new();
+                if endnote && let Some(series) = endnotes {
+                    props.insert(keys::SERIES.to_string(), Value::Ref(series));
+                }
+                let at = out.len();
+                out.push((
+                    note,
+                    Object::Block(Block {
+                        kind: Kind::Note,
+                        parent: id,
+                        children: Vec::new(),
+                        props,
+                    }),
+                ));
+                let children: Vec<ObjectId> = blocks
+                    .iter()
+                    .map(|b| objects_of(document, b, note, out))
+                    .collect();
+                set_children(&mut out[at].1, children);
+            }
+        }
     }
     id
+}
+
+/// The ID of `document`'s note series with the role "endnotes", if it has
+/// one.
+fn endnotes_of(document: &Document) -> Option<ObjectId> {
+    document.styles().iter().copied().find(|&id| {
+        document.style(id).is_some_and(|s| {
+            s.kind == doc::StyleKind::Notes
+                && s.props.get(keys::ROLE) == Some(&Value::Text("endnotes".into()))
+        })
+    })
 }
 
 /// A paragraph in `parent` in style `style`, if it names one, of `runs`.
@@ -1613,7 +1821,8 @@ fn push_child(object: &mut Object, child: ObjectId) {
 
 /// `document`'s tree as lines, one an object, indented two spaces a
 /// level: a paragraph as its style and text, a container as its kind and
-/// properties. For tests and sessions to say what a document should be.
+/// properties, a paragraph's notes under it. For tests and sessions to say
+/// what a document should be.
 pub fn outline(document: &Document, sheet: &StyleSheet) -> Vec<String> {
     let mut out = Vec::new();
     let mut stack: Vec<(ObjectId, usize)> = document
@@ -1627,6 +1836,7 @@ pub fn outline(document: &Document, sheet: &StyleSheet) -> Vec<String> {
         match document.object(id) {
             Some(Object::Paragraph(p)) => {
                 out.push(format!("{pad}{}: {}", sheet.style_of(p).name, p.text));
+                stack.extend(document.notes(id).iter().rev().map(|&n| (n, depth + 1)));
             }
             Some(Object::Block(b)) => {
                 let mut line = format!("{pad}{}", b.kind.name());
