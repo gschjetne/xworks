@@ -681,10 +681,15 @@ flowchart LR
    ClarisWorks and FileMaker, and Improv and Quantrix handle the formula
    language, the sheet's window and how cells are edited, filling, number
    formats, and dates, times and durations. It's brought to the owner as
-   decisions before anything is built.
+   decisions before anything is built. The owner settled the language,
+   formats and dates in review jcwsgc2n, and the sheet's window and CSV
+   files in review tmdthe50 (ARCHITECTURE.md sections 6, 7 and 8).
 2. **C2, values and formulas** (`calc`):
    - typed values, the parser, types checked, evaluation and errors;
-   - the function library as data, its tests made from it;
+   - the function library as data, its tests made from it: a core of
+     114 functions;
+   - dates, times and durations computed by calc itself, checked against
+     jiff over every day from −9999 to 9999;
    - the parser fuzzed;
    - where their meanings agree, results checked against LibreOffice
      Calc, run as an oracle, as libdecNumber checked the decimals.
@@ -699,13 +704,17 @@ flowchart LR
    - cycles as errors.
 5. **C5, the sheet's window:**
    - the grid view, cell editing and a formula bar;
-   - selection and filling;
+   - several sheets, as tabs along the foot;
+   - selection and filling: the fill handle, series, Paste Values and
+     Paste Transposed;
+   - Show Formulas (Improv's formula pane comes later);
    - row and column sizes, and number formats;
    - a million rows scrolled within budget;
    - a sheet printed as pages.
 6. **C6, CSV and TSV files as themselves:**
    - read, edited, and written back byte for byte where untouched;
    - their delimiter, quoting and encoding found and kept;
+   - a column read as numbers or dates only when all of it agrees;
    - fuzzed.
 7. **C7, storage and budgets:** a sheet of a million filled cells opened
    in 300 ms, and an edit recalculated within a frame, measured and in

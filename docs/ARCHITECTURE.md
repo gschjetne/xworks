@@ -802,6 +802,30 @@ The choices below are open to the owner's review.
   Laying out a 500-page report takes 30% less, the same code laying it
   out, and opening it 88 ms rather than 125.
 
+**CSV and TSV files stay themselves** (project owner, 2026-11-08, review
+tmdthe50), as Markdown files do.
+- **A file's text is kept exactly.** A column reads as numbers or dates
+  only when all of it agrees, by the file's own decimal mark and date
+  order.
+  - The column settles ambiguity: one `13/04/2026` makes all of it
+    day-first.
+  - Two-digit years, and dates without a year, never make a column dates.
+  - The column's header says how it's read, and the person can change it.
+  - A field starting with `=` is text, never a formula, which shuts out
+    CSV injection.
+  - Reading field by field, as Excel and LibreOffice do, is how gene
+    symbols became dates.
+- **Untouched cells are written back byte for byte.** Edited ones are
+  written in the file's own quoting, decimal mark and date form. The
+  status bar says what the file is: "CSV · semicolons · UTF-8 · CRLF ·
+  decimal comma".
+- **Only content asks.** A formula, a style or a second sheet asks before
+  the file changes format. It offers an `.xw` sheet beside the file, or,
+  for a formula, the CSV with its results.
+- **Widths, header rows, formats and zoom change no byte of the file,** so
+  xWorks keeps them in its own folder, as it keeps the lock, and nothing
+  asks.
+
 **A document carries its own stylesheet and page style** (project owner,
 2026-10-24, review ydqhfds0), edited by operations like the rest of it, so
 it looks the same wherever it opens.
@@ -1633,9 +1657,131 @@ its references are Improv's, as Improv's Handbook (chapter 8) has them.
   refused with a message and a fix, never given a silently different
   answer: "A date minus a date is a duration; DAYS(A2, A1) gives a
   number."
-- **M3's research settles the rest:** separators by locale, whole rows
-  and columns, arrays that spill, and which of Improv's `In` clauses,
-  recurrences and `//` comments carry over to sheets.
+
+**How formulas read** (project owner, 2026-11-08, review jcwsgc2n), after
+research across Excel, OpenFormula, LibreOffice, Sheets, Numbers, Power Fx,
+Improv, Quantrix and 1-2-3, and studies of which functions people use (the
+Enron and EUSES corpora, and 65,000 finance spreadsheets). Each Excel habit
+is accepted when our answer is the same, refused with a message and a fix
+when it would differ, or replaced by an explicit function.
+- **The document's locale writes everything:** values typed and shown,
+  formats, and formulas' separators, so a Norwegian document shows
+  `=ROUND(A1; 2)` beside `1 234,50` on every machine.
+  - Formulas are stored neutrally. `;` separates arguments in every
+    locale, and an English formula pasted is offered in its English
+    reading.
+  - The locale is a tag (`nb-NO`) saved in the file, set from the system
+    when the document is made, and changed in the inspector.
+- **Whole columns and rows:** `A..A`, `A..C`, `3..3`, `3..7`, and
+  open-ended `A2..A`, each as long as its data.
+- **Header rows and columns are declared,** as one setting. They name
+  rows and columns for `Price:2024`, stay in view, and print on every
+  page.
+  - A renamed header renames itself in every formula.
+  - A header that becomes ambiguous (two columns headed Price) or empty
+    shows as its address, never silently re-bound.
+  - A header that reads as an address is quoted (`Sales:'Q1'`), and
+    pointing at one inserts the quotes.
+- **A bare header name in a cell means this row's value,** completed by
+  the cell, as in Improv, Excel's calculated columns, OpenFormula's labels
+  and records' computed fields. Where a function takes a range, it means
+  the whole column: `SUM(Price)`. Each function's signature in
+  `spec/functions/` says which arguments take ranges.
+- **`-2^2`, `2^3^2` and `1<A1<3` are refused,** with both readings
+  offered as fixes: "(-2)^2 for 4, or -(2^2) for −4". Formulas pasted from
+  Excel get Excel's parentheses written in, so they keep their meaning.
+- **Coercion:**
+  - Text in arithmetic is refused when it's written in the formula
+    (`="3"+1`). From a cell, it's an error naming the cell: "A2 holds the
+    text "1 200", not a number. VALUE(A2) reads it."
+  - A date joined to text is refused, with TEXT as the fix.
+  - These are refused too: text as a condition (`IF("TRUE"; …)`), and text
+    or booleans as direct arguments (`SUM("3"; TRUE)`).
+  - Comparing text with a number (`"a"<1`) is an error. SORT and the
+    lookups keep Excel's order: numbers, then text, then booleans.
+  - The rest are as Excel's:
+    - booleans in arithmetic;
+    - a number as a condition;
+    - empty as 0 and "";
+    - a number or boolean joined to text, written in the document's
+      language;
+    - `"1"=1` is FALSE;
+    - text and booleans skipped in a SUM range, with a warning when
+      number-like text was skipped.
+- **`=A1` of an empty cell is empty:** it shows blank, is 0 in arithmetic
+  and "" in text, and AVERAGE and COUNT skip it. Excel shows 0 and averages
+  it in, a documented difference.
+- **A duration times a number is refused.** Two fixes are offered:
+  `DUR2HOURS(B1-A1)` for hours as a number, and
+  `DURATION(0; 0; 24 * DUR2HOURS(A1))` for a scaled duration. A duration
+  divided by a duration is a number. Excel's timesheets write
+  `(B1-A1)*24`, which would otherwise give a duration 24 times as long.
+- **Arrays spill in M3.** `A1#` names a spill, and `#SPILL!` marks one
+  that's blocked. The rules don't depend on what ran first:
+  - two spills that want the same empty cell both show `#SPILL!`;
+  - a spill whose size depends on its own output is a `#CYCLE!`;
+  - models don't spill: they pair items, as Improv did.
+- **The clock is an input.** NOW and TODAY change on each edit, or every
+  minute if the document asks. They can be pinned "as of" a date, which
+  makes a report reproducible and tests exact.
+  - RAND is seeded per document and cell, so it holds still until "New
+    random numbers" changes the seed.
+  - OFFSET, INDIRECT, CELL and INFO aren't in M3. INDEX, header names and
+    whole columns cover their common uses.
+- **Of Improv's model features, sheets get `//` comments in M3.** The
+  parser reads recurrences (`Balance[PREV]`), `In` clauses and data
+  overlaps from M3. A sheet refuses them with a message ("an In clause
+  belongs to a model's formula"), and they come with models.
+- **LET, and named cells, ranges and constants, are in M3.** LAMBDA and
+  named functions come later.
+- **A lookup without a match type is refused,** with exact or approximate
+  one key away. Formulas pasted from Excel get Excel's TRUE written in, so
+  they keep their meaning.
+- **The core is 114 functions,** not counting aliases, in eight groups:
+  - arithmetic;
+  - conditional sums;
+  - statistics;
+  - logic;
+  - information;
+  - text;
+  - dates and times;
+  - lookups and arrays, and LET.
+
+  Review jcwsgc2n lists them.
+  - Aliases are data: CONCATENATE, AVG, Improv's STD …
+  - Names Excel shares keep Excel's meanings, flagged in their spec files.
+    ROUND rounds halves away from zero, INT rounds down, MOD takes the
+    divisor's sign, CHOOSE and FIND count from 1, and STDEV is the sample
+    statistic.
+  - The financial functions come first after the core. The database
+    functions are left to records.
+- **A formula refused at Enter is still entered,** and its cell shows an
+  error. Selecting the cell shows the message and the fix. Half-written
+  formulas are normal work, such as one naming a sheet not made yet. The
+  formulas pane, which would list them, comes later (review tmdthe50).
+
+With these, the review's stated defaults stand.
+- **Writing:**
+  - Strings are `"…"`.
+  - Names may hold spaces, quoted with `'…'` only where they'd misread.
+  - Names, functions and addresses match regardless of case.
+  - `=` ignores case the same on every machine, while EXACT doesn't.
+  - Sorting follows the document's language.
+  - Whitespace and comments are kept.
+- **Errors:**
+  - They are Excel's kinds, plus `#CYCLE!`.
+  - Each says why and where it started: "from B7: divided by zero (B6 is
+    empty)". The first error wins, leftmost first.
+  - `#REF!` remembers what it referred to.
+- **References and names:**
+  - References name rows and columns by identity, so inserting rows
+    rewrites nothing.
+  - A filled run of copies is stored once.
+  - Names are absolute. A name made later never changes a formula already
+    written.
+- **Text:**
+  - Text functions count characters as a reader sees them.
+  - CHAR takes 1 to 127, and UNICHAR the rest.
 
 **Typed values.** A value is one of: number, text, boolean, date, time,
 date-time, duration, error, empty, or array. Dates are dates, not serial
@@ -1662,6 +1808,56 @@ to decimal at a documented boundary.
   because the left side is 0.999…9 to 34 digits. Number formats show it as
   1, and `ROUND` makes it 1. Comparing with a tolerance would break
   transitivity, and with it sorting and lookups.
+
+**Formats, dates and times** (project owner, 2026-11-08, review
+jcwsgc2n), after research across Excel, Sheets, Numbers, LibreOffice,
+1-2-3, Improv and FileMaker, CLDR and ICU, Temporal and java.time.
+- **Number formats are typed:** Automatic, Number, Percent, Currency,
+  Scientific, Fraction, Date, Time, Date-time, Duration, Text and Custom.
+  - They're edited in the inspector, shown in the document's locale.
+  - Excel's codes are an expert kind, in one English spelling, as TEXT
+    takes them, so a code means the same in every locale. They're still
+    needed for xlsx, which brings them.
+  - Typing sets a format only in an Automatic cell: `10 %` gives 0,1,
+    shown as a percent.
+- **A format rounds halves away from zero,** as ROUND and Excel do:
+  0,125 shows as 0,13. Exact decimals make halves common, and a cell shows
+  what ROUND gives.
+- **Dates and times are plain wall-clock values,** so a day is 24 hours,
+  and results are the same on every machine. The document keeps a time
+  zone for NOW and TODAY, set from the system when it's made, so every
+  reader has the same TODAY.
+- **The calendar is ISO 8601's Gregorian, extended backwards,** over the
+  years −9999 to 9999, with eras.
+  - Years are astronomical, so year 0 is 1 BC. A format can show the
+    locale's era names, as in "44 f.Kr.".
+  - There's no switch from the Julian calendar, since countries switched
+    on different dates.
+  - Dates are day numbers, so the range can widen later.
+- **calc computes dates and times itself,** with times and durations in
+  decimal seconds like its numbers.
+  - jiff is its oracle, as libdecNumber was for the decimals, over every
+    day in the range.
+  - ICU4X gives the locale data: names, symbols and patterns. It parses
+    neither numbers nor dates, so reading them is ours.
+  - jiff, in the app, gives the time zones.
+- **The review's stated defaults stand:**
+  - A typed number shows as typed, and a computed one in its shortest
+    form, at most 15 digits.
+  - Where `=` or a lookup compares values that look alike but differ, the
+    result is marked, with the fix. There's no "precision as displayed".
+  - Currency is stored by ISO code, with its symbol and place from CLDR.
+  - Grouping follows the locale.
+  - Durations show as a clock past 24 hours (27:30), or in units
+    ("2 t 30 min").
+  - DATE rolls months and days over, as Excel's does, but refuses years 0
+    to 1899, which Excel reads as 1900 to 3799.
+  - A date minus a date is a duration, and a time minus a time is a
+    signed one.
+  - Months and years are calendar steps, as EDATE takes, not durations.
+  - WEEKNUM keeps Excel's US default, and completion offers ISOWEEKNUM
+    first where the locale numbers weeks by ISO.
+  - The clock and today's date are passed into `calc` and `locale`.
 
 **Recalculation** is incremental, over a dependency graph, on worker threads,
 against snapshots. Its results don't depend on thread count or scheduling:
@@ -1816,6 +2012,58 @@ From those, built (project owner, 2026-10-24, review 77nh3z47):
 The owner approved mockups of all this as goldens (`mockup-pages`,
 `mockup-pages-dark`, `mockup-draft-dark` and `mockup-palette`, drawn by
 `shot`, review 3ce247c2); the chrome M2 builds matches them.
+
+**The sheet's window** (project owner, 2026-11-08, review tmdthe50), after
+research across Excel, Sheets, Numbers, LibreOffice, 1-2-3, Quattro Pro,
+ClarisWorks, Improv, Airtable, Notion and Quadratic:
+- **Typed text loses nothing.** It becomes a number, percentage, date or
+  time only when it's written as the document's locale writes one, and
+  reading it drops nothing.
+  - A live note under the entry says what Enter will make.
+  - `'` keeps text, and only `=` starts a formula.
+  - So in a Norwegian document, `1 234,50` is a number, while `1.2`,
+    `007`, `SEPT2` and `+47 912 34 567` stay text.
+  - `31.10.2026` and `2026-10-31` are dates, but a date in digits needs
+    its year: `31.10` is text, and `31. oktober` is this year's date.
+  - Excel's guessing turned gene symbols into dates in a fifth of papers
+    with gene lists.
+- **A document holds several sheets,** as tabs along the foot above the
+  status bar, as in Excel, Sheets and LibreOffice. A CSV file has one
+  sheet and shows no tabs.
+- **Improv's formula pane comes later.** M3 has Show Formulas.
+- **Filling:**
+  - the fill handle, Fill Down and Right, and filling the selection;
+  - series: numbers and dates by their step, weekdays and months from the
+    locale, and text ending in a number;
+  - Paste Values and Paste Transposed.
+
+  One cell copies, but a date, a weekday's or month's name, or `Q1`
+  counts on by one. Two or more continue their step. The status bar says
+  what a fill did. Custom lists and Flash Fill wait for records and text
+  tools.
+- **Screen readers:** each cell is labelled with its address, headers and
+  value ("B7, Price, 2024, 1 250"), with its formula as the description.
+  Moving around a table comes when AccessKit releases it; we help land its
+  pending patches (#10 and #843) with tests on NVDA and Orca.
+- **The review's stated defaults stand.**
+  - **Editing a cell:**
+    - there's one text and one caret, in the cell and in a formula bar
+      that sits where text's ruler does;
+    - Primary+Enter fills the selection;
+    - Alt+Enter breaks a line;
+    - pointing with the arrows works only where a reference can go;
+    - completion comes from the functions and header names;
+    - formulas are checked as they're typed, never in a dialog.
+  - **Shortcuts:** a shortcut can name a command at each level, text or
+    cells, as Excel's sheet keys clash with text's.
+  - **Layout:** sizes are in the person's unit, gridlines are never
+    printed, and the status bar shows the sum, average and count.
+  - **The inspector** gains Cell and Sheet tabs.
+  - **Printing:** a sheet has a Pages view. It prints the used range or a
+    print area, on the document's page style, with its header rows on
+    every page. Pages break by sizes alone.
+  - **Drawing:** only the cells in view are drawn, and the scroll bar is
+    exact.
 
 **What M2's stage 5 built** (the designed chrome). The choices below are
 the stage's own, open to the owner's review unless marked settled.
