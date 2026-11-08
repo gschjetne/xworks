@@ -18,7 +18,10 @@
 //!   what [`Inline`] objects, such as pictures, stand in its text,
 //!   each for a character, as boxes on the baseline that lines break
 //!   around and grow to hold; each line says where they went
-//!   ([`Placed`]), for the caller to draw.
+//!   ([`Placed`]), for the caller to draw. A paragraph can be set again
+//!   from one of its lines at another width ([`Setting::from`]) and those
+//!   lines spliced after the ones before ([`Layout::splice`]), as a page of
+//!   another width does where a paragraph crosses onto it.
 //! - [`Layout::paint`]: the paragraph as display-list glyph runs (`scene`),
 //!   each glyph with the text it shows, and its underlines and lines
 //!   through ([`Decoration`]).
@@ -53,7 +56,10 @@
 //!   (`tests/properties.rs`, `lines_cover_the_text_and_fit`,
 //!   `indented_lines_fit_their_room_and_stack_at_their_height`,
 //!   `a_line_never_ends_inside_a_grapheme` and
-//!   `a_word_broken_where_it_kerns_still_fits`). A justified line, but the
+//!   `a_word_broken_where_it_kerns_still_fits`); so do lines set again
+//!   from a line at another width, and spliced, cover the text and stack
+//!   (`a_paragraph_set_again_from_a_line_covers_the_rest_and_fits`). A
+//!   justified line, but the
 //!   last and those ending at a hard break, is as wide as the paragraph
 //!   where it has space to stretch (`tests/layout.rs`, `layout_cases`, the
 //!   `justify` cases).

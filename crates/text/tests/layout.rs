@@ -207,6 +207,7 @@ fn lay_out(case: &Case) -> Layout {
             line_height: case.line_height,
             indent: points(case.indent),
             objects: &[],
+            from: 0,
         },
     )
 }

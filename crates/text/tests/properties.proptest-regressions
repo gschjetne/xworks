@@ -8,3 +8,5 @@ cc 7c8a9d1d456696c5c15e723c0f212a8a590dc9958b627e25a0d613c1db4774bd # shrinks to
 cc cc787e9a18545d78c9814dcd853bdcc565b179456c33afd39ea05ece27b3673d # shrinks to (text, width, direction, align, bold) = ("hyphenation the 日本語の\tAntidisestablishment the ", 299.20151387051385, Some(Rtl), Start, true)
 cc b658a99a7d0850615ad6be355538407421da977e7018654fe35f79cf35cf25ba # shrinks to (text, width, direction, align, bold) = ("e\u{301}\t« Antidisestablishment the ", 67.11634362060151, Some(Rtl), Start, true)
 cc 58feae2c35bed008e680273f52831a68f7ab44f8375ae7165feb1eb67c80fc8d # shrinks to (text, width, direction, align, bold) = ("Antidisestablishment the the ", 25.07809675285039, None, Justify, true)
+cc cc57aad52464e9c7be3059b3f55a309e0812ea1cb080e73b3155e020ee13545b # shrinks to (text, width, direction, align, bold) = ("日本語の ", 91.84340096851194, None, Start, false), other = 30.807108827982457, indent = -12.831042743408673, at = Index(0)
+cc da9d7dd53c5f3dc83775c88207221752813cae398ff808983a4d10310554267e # shrinks to (text, width, direction, align, bold) = ("the\u{2028}", 8.0, None, Start, false), other = 8.0, indent = 0.0, at = Index(13835058055282163712)

@@ -288,19 +288,26 @@ fn is_cjk(c: char) -> bool {
 const HYPHENATION_ZONE: i64 = 10;
 
 /// How wide a paragraph's lines are: its first, which an indent may make
-/// narrower or wider, and the rest.
+/// narrower or wider, and the rest; and where its first line starts, at
+/// its text's start, or further on where it's set again from a line.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Widths {
     /// The first line's.
     pub first: i64,
     /// Every other line's.
     pub rest: i64,
+    /// The offset its first line starts at.
+    pub start: usize,
 }
 
 impl Widths {
     /// The width of the line starting at `start`.
     fn at(self, start: usize) -> i64 {
-        if start == 0 { self.first } else { self.rest }
+        if start == self.start {
+            self.first
+        } else {
+            self.rest
+        }
     }
 
     /// The same width for every line.
@@ -309,6 +316,7 @@ impl Widths {
         Widths {
             first: width,
             rest: width,
+            start: 0,
         }
     }
 }
@@ -330,7 +338,7 @@ pub(crate) fn first_fit(
         measure(range, kind.shows_hyphen()) <= width
     };
     let mut lines = Vec::new();
-    let (mut start, mut next) = (0, 0);
+    let (mut start, mut next) = (widths.start, 0);
     loop {
         let width = widths.at(start);
         // The last place that fits, and the last that isn't a hyphenation
@@ -501,7 +509,7 @@ pub(crate) fn knuth_plass(
     // Places inside words too wide for any line, so every line can fit.
     let width = widths.first.min(widths.rest);
     let mut all: Vec<Candidate> = Vec::with_capacity(candidates.len());
-    let mut previous = 0;
+    let mut previous = widths.start;
     for &c in candidates {
         if c.offset > previous && measure(previous..c.offset, c.kind.shows_hyphen()) > width {
             for &g in between(graphemes, previous, c.offset) {
@@ -526,14 +534,14 @@ pub(crate) fn knuth_plass(
         })
         .unwrap_or_default();
     let mut lines = Vec::with_capacity(path.len() + 1);
-    let mut start = 0;
+    let mut start = widths.start;
     for k in path {
         let c = all[k];
         lines.push((start..c.offset, c.kind));
         start = c.offset;
     }
     if lines.is_empty() {
-        lines.push((0..text.len(), Kind::Normal));
+        lines.push((widths.start..text.len(), Kind::Normal));
     } else if lines
         .last()
         .is_some_and(|(_, kind)| *kind == Kind::Mandatory)
@@ -556,8 +564,13 @@ fn pass(
     stretch: &impl Fn(Range<usize>) -> i64,
 ) -> Option<Vec<usize>> {
     let n = candidates.len();
-    // Place 0 is the paragraph's start; place j > 0 is candidate j - 1.
-    let offset = |place: usize| place.checked_sub(1).map_or(0, |k| candidates[k].offset);
+    // Place 0 is where the paragraph's lines start; place j > 0 is
+    // candidate j - 1.
+    let offset = |place: usize| {
+        place
+            .checked_sub(1)
+            .map_or(widths.start, |k| candidates[k].offset)
+    };
     let mut best: Vec<[Option<Best>; STATES]> = vec![[None; STATES]; n + 1];
     best[0][2 * 2] = Some(Best {
         total: 0,

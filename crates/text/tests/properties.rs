@@ -87,6 +87,42 @@ fn lay_out_set(
     indent: f64,
     line_height: Option<i64>,
 ) -> Layout {
+    lay_out_from(
+        text,
+        width,
+        direction,
+        align,
+        bold,
+        Set {
+            indent,
+            line_height,
+            from: 0,
+        },
+    )
+}
+
+/// How [`lay_out_from`] sets a paragraph beyond [`lay_out`]: its first
+/// line's indent, in points, its lines' height, and where they start.
+struct Set {
+    indent: f64,
+    line_height: Option<i64>,
+    from: usize,
+}
+
+/// [`lay_out`], set as `set` says.
+fn lay_out_from(
+    text: &str,
+    width: f64,
+    direction: Option<Direction>,
+    align: Align,
+    bold: bool,
+    set: Set,
+) -> Layout {
+    let Set {
+        indent,
+        line_height,
+        from,
+    } = set;
     // Bold for the first half, by characters, so spans change mid-text.
     let half = text
         .char_indices()
@@ -146,6 +182,7 @@ fn lay_out_set(
             line_height,
             indent: points(indent),
             objects: &[],
+            from,
         },
     )
 }
@@ -282,6 +319,65 @@ proptest! {
         }
         prop_assert_eq!(layout.height, top);
         // Carets are still found where they're drawn.
+        let mut cursor = Some(Cursor { offset: 0, affinity: Affinity::Downstream });
+        while let Some(c) = cursor {
+            let caret = layout.caret(c);
+            let hit = layout.caret(layout.hit(caret.x, (caret.top + caret.bottom) / 2));
+            prop_assert_eq!((hit.x, hit.line), (caret.x, caret.line), "at {:?}", c);
+            cursor = layout.next(c);
+        }
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(200))]
+
+    /// A paragraph crossing onto a page of another width is set again
+    /// there from the line the page starts with: those lines cover the
+    /// rest of the text and fit the new width, and spliced after the lines
+    /// kept, the paragraph's lines still cover its text, stack, and have
+    /// their carets found where they're drawn.
+    #[test]
+    fn a_paragraph_set_again_from_a_line_covers_the_rest_and_fits(
+        (text, width, direction, align, bold) in paragraph(),
+        other in 8.0..300.0f64,
+        indent in -20.0..40.0f64,
+        at in any::<prop::sample::Index>(),
+    ) {
+        let set = |width: f64, from: usize| {
+            lay_out_from(&text, width, direction, align, bold, Set { indent, line_height: None, from })
+        };
+        let mut layout = set(width, 0);
+        let k = at.index(layout.lines.len());
+        let from = layout.lines[k].range.start;
+        let rest = set(other, from);
+        let mut at = from;
+        let mut top = 0;
+        for (i, line) in rest.lines.iter().enumerate() {
+            prop_assert_eq!(line.range.start, at);
+            prop_assert_eq!(line.top, top);
+            let graphemes = locale::graphemes(&text[line.range.clone()]).len() - 1;
+            // Set from the start, it's the paragraph whole, its first
+            // line indented.
+            let room = points(other) - if from == 0 && i == 0 { points(indent) } else { 0 };
+            prop_assert!(
+                line.width <= room || graphemes <= 1,
+                "a line {} wide in {}", line.width, room
+            );
+            at = line.range.end;
+            top += line.height;
+        }
+        prop_assert_eq!(at, text.len());
+        layout.splice(k, rest, 0);
+        let mut at = 0;
+        let mut top = 0;
+        for line in &layout.lines {
+            prop_assert_eq!(line.range.start, at);
+            prop_assert_eq!(line.top, top);
+            at = line.range.end;
+            top += line.height;
+        }
+        prop_assert_eq!((at, layout.height), (text.len(), top));
         let mut cursor = Some(Cursor { offset: 0, affinity: Affinity::Downstream });
         while let Some(c) = cursor {
             let caret = layout.caret(c);

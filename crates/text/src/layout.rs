@@ -173,6 +173,14 @@ pub struct Setting<'a> {
     /// Objects set in the text as characters are, such as pictures, by the
     /// characters they stand for.
     pub objects: &'a [Inline],
+    /// Where its lines start, as a byte offset into its text: 0, or the
+    /// start of a line it was set with, to set it again from there on, as
+    /// a page of another width does where a paragraph crosses onto it.
+    /// The text before is shaped with the rest but has no lines, and the
+    /// first line laid out has no indent, as it isn't the paragraph's
+    /// first ([`Layout::splice`] puts such lines after those before). An
+    /// offset that isn't a character's start or the text's end is 0.
+    pub from: usize,
 }
 
 /// Something set in a paragraph's text as a character is, such as a
@@ -241,6 +249,66 @@ impl Layout {
     /// The paragraph's direction.
     pub fn direction(&self) -> Direction {
         self.direction
+    }
+
+    /// Its lines from line `at` on replaced by `rest`'s: a layout of the
+    /// same text set again from where line `at` starts
+    /// ([`Setting::from`]), as at another width where a page of that
+    /// width takes the paragraph on. `rest`'s lines stand under those
+    /// kept, moved right by `dx`, so they're drawn from the same left
+    /// edge. Its lines still cover the text, top to bottom; its width
+    /// stays its first line's.
+    ///
+    /// # Panics
+    ///
+    /// If `rest` isn't laid out from the same text, or its lines don't
+    /// start where line `at` does.
+    pub fn splice(&mut self, at: usize, rest: Layout, dx: i64) {
+        assert_eq!(self.text, rest.text, "a layout of the same text");
+        let start = self
+            .lines
+            .get(at)
+            .map_or(self.text.len(), |l| l.range.start);
+        assert_eq!(
+            rest.lines.first().map(|l| l.range.start),
+            Some(start),
+            "set again from where line {at} starts"
+        );
+        let top = self.lines.get(at).map_or(self.height, |l| l.top);
+        self.lines.truncate(at);
+        for mut line in rest.lines {
+            line.shift(dx, top);
+            self.lines.push(line);
+        }
+        self.height = self.lines.iter().map(|l| l.height).sum();
+        self.missing |= rest.missing;
+        for language in rest.unhyphenated {
+            if !self.unhyphenated.contains(&language) {
+                self.unhyphenated.push(language);
+            }
+        }
+    }
+}
+
+impl Line {
+    /// Moves it right by `dx` and down by `dy`, with all it holds.
+    fn shift(&mut self, dx: i64, dy: i64) {
+        self.top += dy;
+        self.baseline += dy;
+        self.x += dx;
+        for run in self.runs.iter_mut().chain(&mut self.leaders) {
+            run.x += dx;
+            for glyph in &mut run.glyphs {
+                glyph.x += dx;
+            }
+        }
+        for object in &mut self.objects {
+            object.x += dx;
+        }
+        for cell in &mut self.cells {
+            cell.left += dx;
+            cell.right += dx;
+        }
     }
 }
 
@@ -398,6 +466,12 @@ pub fn layout_with(fonts: &Fonts, paragraph: &Paragraph<'_>, setting: &Setting<'
         at += span.len;
     }
     let no_tabs = Tabs::default();
+    // Where its lines start: at a line set before, they're set again from
+    // there, as no first line, so without an indent.
+    let from = Some(setting.from)
+        .filter(|&f| text.is_char_boundary(f))
+        .unwrap_or(0);
+    let indent = if from > 0 { 0 } else { setting.indent };
     let glue = Glue::new(text, &graphemes, |a, b| position[b] - position[a]);
     let cuts = cuts(text, &items);
     let shaping = Shaping {
@@ -410,7 +484,7 @@ pub fn layout_with(fonts: &Fonts, paragraph: &Paragraph<'_>, setting: &Setting<'
         items,
         position,
         tabs: setting.tabs.unwrap_or(&no_tabs),
-        indent: setting.indent,
+        indent,
         tab_offsets: text
             .char_indices()
             .filter(|&(_, c)| c == '\t')
@@ -430,13 +504,15 @@ pub fn layout_with(fonts: &Fonts, paragraph: &Paragraph<'_>, setting: &Setting<'
     let hyphenation = setting
         .hyphenate
         .then(|| setting.hyphenation.unwrap_or(&empty));
-    let candidates: Vec<Candidate> =
+    let mut candidates: Vec<Candidate> =
         breaking::candidates(text, &graphemes, &spans, hyphenation, &mut unhyphenated);
+    candidates.retain(|c| c.offset > from);
     let measure = |range: Range<usize>, hyphen: bool| shaping.measure(range, hyphen);
     let justify = paragraph.align == Align::Justify;
     let widths = breaking::Widths {
-        first: paragraph.width.saturating_sub(setting.indent),
+        first: paragraph.width.saturating_sub(indent),
         rest: paragraph.width,
+        start: from,
     };
     let lines_at = if justify {
         breaking::knuth_plass(text, &graphemes, &candidates, widths, measure, |range| {
@@ -450,7 +526,7 @@ pub fn layout_with(fonts: &Fonts, paragraph: &Paragraph<'_>, setting: &Setting<'
     let mut top = 0;
     for (k, (range, kind)) in lines_at.into_iter().enumerate() {
         let stretch = justify && k + 1 < count && kind != Kind::Mandatory;
-        let indent = if k == 0 { setting.indent } else { 0 };
+        let indent = if k == 0 { indent } else { 0 };
         let mut line = build_line(
             &shaping, &bidi, &graphemes, range, kind, stretch, top, indent,
         );

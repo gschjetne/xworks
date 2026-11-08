@@ -970,6 +970,7 @@ pub fn lay_out_at(
             line_height: line_height(paragraph, sheet),
             indent: indents.first.clamp(-width, width),
             objects: &objects,
+            from: 0,
         },
     );
     let margin = if layout.direction() == text::Direction::Rtl {
