@@ -396,17 +396,33 @@ pub fn paginate(chain: &Chain, blocks: &[Block], set: &mut SetLines<'_>) -> Vec<
         // Its lines, as set for this page's body: set again where they
         // were set for another width, from its start or from this page's
         // first line.
+        // How the block's lines are set, where not as they came: none, as
+        // for every block landing on its own width, needs nothing made.
         if first == 0 {
-            if setting.0 != b || setting.1 != [(0, frame.width)] {
-                let lines = if block.width == frame.width {
-                    std::borrow::Cow::Borrowed(block.lines.as_slice())
+            let set_for = match setting.1.as_slice() {
+                [] => block.width,
+                [(0, w)] => *w,
+                _ => -1,
+            };
+            if setting.0 != b || set_for != frame.width {
+                setting = if block.width == frame.width {
+                    (
+                        b,
+                        Vec::new(),
+                        std::borrow::Cow::Borrowed(block.lines.as_slice()),
+                    )
                 } else {
-                    std::borrow::Cow::Owned(set(b, &[(0, frame.width)]))
+                    let how = vec![(0, frame.width)];
+                    let lines = set(b, &how);
+                    (b, how, std::borrow::Cow::Owned(lines))
                 };
-                setting = (b, vec![(0, frame.width)], lines);
             }
-        } else if setting.1.last().is_some_and(|&(_, w)| w != frame.width) {
-            let mut how = setting.1.clone();
+        } else if setting.1.last().map_or(block.width, |&(_, w)| w) != frame.width {
+            let mut how = if setting.1.is_empty() {
+                vec![(0, block.width)]
+            } else {
+                setting.1.clone()
+            };
             how.push((first, frame.width));
             let lines = set(b, &how);
             if lines.len() > first {
@@ -514,7 +530,11 @@ pub fn paginate(chain: &Chain, blocks: &[Block], set: &mut SetLines<'_>) -> Vec<
             let start = Start {
                 block: b,
                 line: first,
-                set: setting.1.clone(),
+                set: if setting.1.is_empty() {
+                    vec![(0, block.width)]
+                } else {
+                    setting.1.clone()
+                },
             };
             open(&mut pages, chain, None, start);
             y = 0;
@@ -790,24 +810,38 @@ impl<'a> Setter<'a> {
         units: &[Range<usize>],
         blocks: &mut [Block],
     ) -> Vec<Reset> {
-        // How each unit's lines are set on the pages it's on.
+        // How each unit's lines are set on the pages it's on, for those
+        // set other than as they came: the block followed, the width of
+        // the page it starts on, and where that changes after.
         let mut sets: Vec<(usize, Widths)> = Vec::new();
+        let mut following: (usize, i64, Widths) = (usize::MAX, 0, Vec::new());
+        let mut done = |(u, first, changes): (usize, i64, Widths)| {
+            if u < blocks.len() && (first != blocks[u].width || !changes.is_empty()) {
+                let mut set = vec![(0, first)];
+                set.extend(changes);
+                sets.push((u, set));
+            }
+        };
         for page in pages {
             let width = chain.frame(page.style).width;
             for piece in &page.pieces {
-                match sets.last_mut() {
-                    Some((u, set)) if *u == piece.block => {
-                        if set.last().is_some_and(|&(_, w)| w != width) {
-                            set.push((piece.lines.start, width));
-                        }
+                if following.0 == piece.block {
+                    let last = following.2.last().map_or(following.1, |&(_, w)| w);
+                    if last != width {
+                        following.2.push((piece.lines.start, width));
                     }
-                    _ => sets.push((piece.block, vec![(0, width)])),
+                } else {
+                    done(std::mem::replace(
+                        &mut following,
+                        (piece.block, width, Vec::new()),
+                    ));
                 }
             }
         }
+        done(following);
         let mut out = Vec::new();
         for (u, set) in sets {
-            if set == [(0, blocks[u].width)] || units[u].is_empty() {
+            if units[u].is_empty() {
                 continue;
             }
             let laid = self.unit(paragraphs, units, u, &set).to_vec();
