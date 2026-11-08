@@ -403,6 +403,27 @@ fn a_damaged_older_file_is_left_as_it_was() {
     assert!(matches!(Store::open(&path), Err(store::Error::Damaged(_))));
     assert_eq!(schema(&path), 2);
     assert_eq!(std::fs::read(&path).expect("the file"), before);
+
+    // A schema 3 file, whose bytes read as schema 4's, is read whole
+    // before it's called schema 4.
+    for (table, sql) in [
+        ("log", "UPDATE log SET inverse = ?1 WHERE seq = 120"),
+        (
+            "snapshot",
+            "UPDATE snapshot SET document = ?1 WHERE seq = 100",
+        ),
+    ] {
+        let path = copy("m3.xw", &format!("m3-damaged-{table}"));
+        let connection = rusqlite::Connection::open(&path).expect("SQLite opens it");
+        connection
+            .execute(sql, rusqlite::params![vec![0xffu8; 8]])
+            .expect("damaged");
+        drop(connection);
+        let before = std::fs::read(&path).expect("the file");
+        assert!(matches!(Store::open(&path), Err(store::Error::Damaged(_))));
+        assert_eq!(schema(&path), 3);
+        assert_eq!(std::fs::read(&path).expect("the file"), before);
+    }
 }
 
 /// The stylesheet a schema 2 document gains is Neutral as it was at

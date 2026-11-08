@@ -667,3 +667,89 @@ fn the_encoding_of_stylesheets_is_pinned() {
         ]
     );
 }
+
+/// Schema 4's notes (M3's W4): a note is the seventh kind of block, after
+/// schema 3's six, a note series the eighth kind of style or part, and
+/// InsertNote and DeleteNote the operations after schema 3's fourteen, so
+/// every value schema 3 wrote reads as it did. A note is stored, logged
+/// and read back as other blocks are, and the dump shows it held by the
+/// paragraph whose mark names it.
+#[test]
+fn the_encoding_of_notes_is_pinned() {
+    use doc::{Block, Kind, Object, ObjectId, Paragraph, Style, StyleKind};
+    let insert = Op::InsertNote {
+        paragraph: ObjectId(1),
+        offset: 2,
+        props: Props::from([("bold".to_string(), Value::Bool(true))]),
+        objects: vec![
+            (
+                ObjectId(5),
+                Object::Block(Block {
+                    kind: Kind::Note,
+                    parent: ObjectId(1),
+                    children: vec![ObjectId(6)],
+                    props: Props::new(),
+                }),
+            ),
+            (
+                ObjectId(6),
+                Object::Paragraph(Paragraph {
+                    parent: ObjectId(5),
+                    text: "n".to_string(),
+                    runs: vec![Run::new(1, Props::new())],
+                    props: Props::new(),
+                }),
+            ),
+        ],
+    };
+    let ops = vec![insert.clone(), Op::DeleteNote { note: ObjectId(5) }];
+    let bytes = store::encode(&ops).unwrap();
+    assert_eq!(
+        bytes,
+        [
+            2, // two operations
+            14, 1, 2, // InsertNote: its mark in #1 at 2
+            1, 4, b'b', b'o', b'l', b'd', 0, 1, // the mark's bold = Bool(true)
+            2, // two objects
+            5, 2, 6, 1, 1, 6, 0, // #5: a Block, a Note in #1 holding #6
+            6, 1, 5, 1, b'n', 1, 1, 0, 0, // #6: a paragraph in #5, "n", a plain run
+            15, 5, // DeleteNote #5
+        ]
+    );
+    assert_eq!(store::decode::<Vec<Op>>(&bytes).unwrap(), ops);
+    let series = Style {
+        sheet: ObjectId(2),
+        kind: StyleKind::Notes,
+        base: None,
+        props: Props::new(),
+    };
+    assert_eq!(
+        store::encode(&Object::Style(series)).unwrap(),
+        [4, 2, 7, 0, 0] // a Style in #2, a note series, no base or properties
+    );
+    // In a file, logged and in a snapshot.
+    let path = scratch("note").join("note.xw");
+    let mut document = Document::new();
+    let p = document.paragraphs()[0];
+    let mut store = Store::create(&path, &document, "story").unwrap();
+    let typed = document
+        .transact(
+            "Typing",
+            vec![Op::InsertText {
+                paragraph: p,
+                offset: 0,
+                text: "hello".to_string(),
+                runs: vec![Run::new(5, Props::new())],
+            }],
+        )
+        .unwrap();
+    store.append(Entry::Commit(&typed), &document).unwrap();
+    let t = document.transact("Footnote", vec![insert]).unwrap();
+    store.append(Entry::Commit(&t), &document).unwrap();
+    drop(store);
+    let opened = Store::open(&path).unwrap();
+    assert_eq!(opened.document, document);
+    let dump = store::dump(&path).unwrap();
+    assert!(dump.contains("#5 note in #1 [#6] {}"), "{dump}");
+    assert!(dump.contains("\"he\u{fffc}llo\""), "{dump}");
+}

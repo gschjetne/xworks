@@ -1,26 +1,28 @@
 # The `.xw` format
 
 An xWorks document is one file with the extension `.xw`: an SQLite database
-(docs/ARCHITECTURE.md, section 6). This is schema 3, M2's since its stage 9,
-whose documents carry their own stylesheets; schema 2 was M2's before it,
-and schema 1 M1's. A file of an older schema is upgraded when it's opened
+(docs/ARCHITECTURE.md, section 6). This is schema 4, M3's since its stage
+W4, whose documents hold notes; schema 3 was M2's since its stage 9, whose
+documents carry their own stylesheets, schema 2 M2's before it, and schema
+1 M1's. A file of an older schema is upgraded when it's opened
 ("Upgrading").
 
 ## Recognizing a file
 
 - **Application ID:** the database header's application ID is `0x78576B73`,
   "xWks" in ASCII. A file without it isn't an xWorks document.
-- **Schema:** the header's user version is the schema version, here `3`.
+- **Schema:** the header's user version is the schema version, here `4`.
   A reader that finds a version newer than it knows opens the file
   read-only and says so; it never writes to it, and never guesses at what
   it doesn't understand. Version 0 means a file that was never finished.
 
 ## Tables
 
-[schema-3.sql](schema-3.sql) creates them; it is the definition, and
-`store` runs it as it is. They're schema 2's tables, and
-[schema-2.sql](schema-2.sql) and [schema-1.sql](schema-1.sql) are kept as
-the records of the schemas before.
+[schema-4.sql](schema-4.sql) creates them; it is the definition, and
+`store` runs it as it is. They're schema 2's and 3's tables, and
+[schema-3.sql](schema-3.sql), [schema-2.sql](schema-2.sql) and
+[schema-1.sql](schema-1.sql) are kept as the records of the schemas
+before.
 
 | Table | Holds |
 |---|---|
@@ -52,9 +54,24 @@ root is a story, a tree of blocks:
   those it knows, so the snapshot or log entry it's in doesn't read, and
   the file is refused as damaged.
 
+A **note**, a footnote or an endnote, new in schema 4, is a block of the
+seventh kind, after schema 3's six: it holds blocks as an item does, but
+no notes. It's held by the paragraph whose text has its **mark**, the
+character U+FFFC whose run's `note` names it by reference, as a picture's
+run names its picture; the paragraph is its parent and lists no
+children. Each note is named by exactly one mark, a run of one character,
+and lives and dies with it: deleting the mark's text deletes the note
+with everything in it, splitting and joining paragraphs carry it to the
+paragraph its mark goes to, and nothing else moves it, or moves a block
+into or out of it. A note's properties say what it is besides: its
+`series`, a reference to the note series it's in (below), the document's
+Footnotes where it names none; and `label`, the label a Markdown file's
+footnote was written with.
+
 Every object but the root names the container it's in, and is listed by
-it exactly once; there is always a paragraph. M1's stories were flat:
-schema 1's story listed paragraphs only.
+it exactly once, but a note, named by its mark; there is always a
+paragraph. M1's stories were flat: schema 1's story listed paragraphs
+only.
 
 Beside the story is the document's **stylesheet** (`doc::Sheet`), new in
 schema 3: a second root, listing its styles and named parts, each by ID,
@@ -81,7 +98,9 @@ has one.
   from 1, `level-k-marker`, "bullet" or a numbering, "1", "a", "A", "i"
   or "I", `level-k-bullet`, `level-k-reads`, its number with `1` for it,
   `level-k-start`, `level-k-indent` and `level-k-gap`, each optional,
-  over the definition's own). A style may be based on another of its
+  over the definition's own) or, new in schema 4, a note series
+  (`numbering`, `restart`, `place`, `reference-style`, `text-style`,
+  `separator`, `most`, below). A style may be based on another of its
   kind, and sets only what differs from it; parts are based on nothing.
   No chain of bases comes back to where it started. Its `name` and `role`
   are among its properties: its name is what people see and is unique to
@@ -114,8 +133,22 @@ has one.
   reference; and `page-break-number`, the number it takes, 1 to 9 999, or
   0 to go on numbering. A paragraph's own value goes over its style's,
   key by key; where neither says, a paragraph starts no page. A table's
-  cell starts none. These are properties only: schema 3 holds them as it
-  is.
+  cell starts none. These are properties only, which schema 3 held as it
+  was.
+- A **note series**, new in schema 4, is a named part notes name by their
+  `series`; its role, `footnotes` or `endnotes`, is what notes naming
+  none, or another sheet, take it by. It holds how its notes are numbered
+  (`numbering`: "1", "a", "A", "i", "I", or "*" for the symbols \* † ‡ §
+  ‖ # and then doubled), when the count starts again (`restart`:
+  "document", "section", at each heading of level 1, or "page"), where its
+  notes go (`place`: "page", at the foot of their marks' pages, or
+  "section" or "document", after the section or the document), the
+  character style of its marks' numbers (`reference-style`) and the
+  paragraph style of its notes' text (`text-style`), each a reference,
+  the length of the rule above a page's notes (`separator`, none if 0),
+  the most of a page's body its notes may take (`most`, in thousandths),
+  and the heading over notes gathered after a section or the document
+  (`title`).
 - Lengths are in layout units, 914 400 to the inch, as everywhere.
 
 A **picture** is in a paragraph's text: the character U+FFFC, whose run
@@ -144,7 +177,12 @@ stylesheet and styles after containers, references after text, and four
 operations after schema 2's ten: `InsertStyle`, `DeleteStyle`,
 `SetStyleProp` (on a style, a part or the stylesheet) and `SetBase`; so a
 schema 2 value decodes as schema 3's types, and what it says changes only
-by the upgrade. Tests in `store` pin the bytes of known values.
+by the upgrade. Schema 4 added a note, a kind of block after schema 3's
+six, a note series, a kind of style after schema 3's seven, and two
+operations after schema 3's fourteen, `InsertNote`, which makes a note
+with its mark, and `DeleteNote`, which unmakes one; so a schema 3 value
+decodes as schema 4's types and says what it said. Tests in `store` pin
+the bytes of known values.
 
 ## Opening
 
@@ -186,7 +224,15 @@ so it's upgraded whole or not at all:
   replaying the log makes it. Everything is written in schema 3's
   encoding, and the user version becomes 3. Named versions replay from the snapshots before
   them, and undo and redo take back what they did. What doesn't decode
+  leaves the file as it was, and opening it is an error. Then it's
+  upgraded as a schema 3 file is.
+- **From schema 3:** every snapshot and every log entry is read with
+  schema 4's types, which read schema 3's bytes as they were, and nothing
+  is written again; the user version becomes 4. What doesn't decode
   leaves the file as it was, and opening it is an error.
+
+Each step runs in the same SQLite transaction, so a file is upgraded from
+whatever schema it was to today's whole, or not at all.
 
 [fixtures/](fixtures/) holds files older xWorks wrote, which every later
 one must open with the same text and history.

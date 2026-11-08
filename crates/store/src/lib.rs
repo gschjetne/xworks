@@ -109,7 +109,7 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 use sha2::{Digest, Sha256};
 
 /// The schema this crate reads and writes.
-pub const SCHEMA: i64 = 3;
+pub const SCHEMA: i64 = 4;
 
 /// The SQLite application ID of xWorks documents: "xWks".
 pub const APPLICATION_ID: i64 = 0x7857_6B73;
@@ -117,7 +117,7 @@ pub const APPLICATION_ID: i64 = 0x7857_6B73;
 /// A snapshot goes with every this many log entries.
 pub const SNAPSHOT_EVERY: i64 = 100;
 
-const SCHEMA_SQL: &str = include_str!("../../../spec/format/schema-3.sql");
+const SCHEMA_SQL: &str = include_str!("../../../spec/format/schema-4.sql");
 
 /// The ID a picture of `data` is kept under: the SHA-256 of its bytes, in
 /// lowercase hexadecimal.
@@ -753,15 +753,56 @@ pub fn dump(path: &Path) -> Result<String, Error> {
 }
 
 /// Upgrades the file `connection` is open on from schema `from` to
-/// today's, in one SQLite transaction: its tables, and its snapshots and
-/// log in today's encoding, so every named version still replays from the
-/// snapshot before it. A schema 1 file's are read with schema 1's types;
-/// a schema 2 file's documents gain the stylesheet they were laid out
-/// with, and their paragraphs name its styles by ID, its tables' header
-/// rows' its Table Header. If anything in it doesn't decode, the file is
+/// today's, in one SQLite transaction, a step a schema: its tables, and
+/// its snapshots and log in today's encoding, so every named version
+/// still replays from the snapshot before it. A schema 1 file's are read
+/// with schema 1's types; a schema 2 file's documents gain the stylesheet
+/// they were laid out with, and their paragraphs name its styles by ID,
+/// its tables' header rows' its Table Header; a schema 3 file's are
+/// schema 4's as they are. If anything in it doesn't decode, the file is
 /// left as it was.
 fn upgrade(connection: &mut Connection, from: i64) -> Result<(), Error> {
     let tx = connection.transaction()?;
+    if from < 3 {
+        upgrade_to_3(&tx, from)?;
+    }
+    upgrade_to_4(&tx)?;
+    tx.pragma_update(None, "user_version", SCHEMA)?;
+    tx.commit()?;
+    Ok(())
+}
+
+/// Schema 4 added notes (M3's W4): `doc::Kind::Note`, `doc::StyleKind::Notes`,
+/// and `InsertNote` and `DeleteNote` after schema 3's operations, each a
+/// variant after the last of its kind; so a schema 3 file's bytes read as
+/// schema 4's types and say what they said. Every snapshot and log entry
+/// is read, so a file that doesn't decode is left as it was; none is
+/// written again. A later change within schema 4 adds its own step here.
+fn upgrade_to_4(tx: &rusqlite::Transaction<'_>) -> Result<(), Error> {
+    let mut statement = tx.prepare("SELECT seq, document FROM snapshot ORDER BY seq")?;
+    let mut rows = statement.query([])?;
+    while let Some(row) = rows.next()? {
+        let seq: i64 = row.get(0)?;
+        decode::<Snapshot>(&row.get::<_, Vec<u8>>(1)?)
+            .map_err(|e| Error::Damaged(format!("the snapshot after entry {seq}: {e}")))?;
+    }
+    let mut statement = tx.prepare("SELECT seq, ops, inverse FROM log ORDER BY seq")?;
+    let mut rows = statement.query([])?;
+    while let Some(row) = rows.next()? {
+        let seq: i64 = row.get(0)?;
+        for column in [1, 2] {
+            decode::<Vec<Op>>(&row.get::<_, Vec<u8>>(column)?)
+                .map_err(|e| Error::Damaged(format!("log entry {seq}: {e}")))?;
+        }
+    }
+    Ok(())
+}
+
+/// Upgrades a schema 1 or 2 file to schema 3 within `tx`: schema 1's
+/// tables made schema 2's, and every snapshot and log entry, read with
+/// its schema's types, written in schema 3's encoding, its documents given
+/// the stylesheet schema 2's were laid out with (`v2`).
+fn upgrade_to_3(tx: &rusqlite::Transaction<'_>, from: i64) -> Result<(), Error> {
     if from == 1 {
         tx.execute_batch(UPGRADE_1_SQL)?;
     }
@@ -833,8 +874,6 @@ fn upgrade(connection: &mut Connection, from: i64) -> Result<(), Error> {
             params![encode(&applied)?, encode(&inverse)?, seq],
         )?;
     }
-    tx.pragma_update(None, "user_version", SCHEMA)?;
-    tx.commit()?;
     Ok(())
 }
 
