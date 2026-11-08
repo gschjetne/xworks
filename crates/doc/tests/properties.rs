@@ -13,12 +13,16 @@
 //! - IDs are never reused;
 //! - what changed since an earlier version covers every difference;
 //! - styles are never based on themselves, through any chain, whatever
-//!   bases are set, alone or concurrently (M2 stage 9).
+//!   bases are set, alone or concurrently (M2 stage 9);
+//! - notes live and die with their marks: inserting and deleting one
+//!   inverts, deleting text takes the notes its marks name, splitting and
+//!   joining carry them, and notes meet text and each other by the rules
+//!   alone (M3 stage W4).
 //!
 //! Random documents are trees: paragraphs in lists, quotes and tables,
-//! nested, made by applying random operations to a new document, which
-//! now and then has a stylesheet of styles based on each other and named
-//! parts.
+//! nested, with notes' marks in them and notes of blocks, made by applying
+//! random operations to a new document, which now and then has a
+//! stylesheet of styles based on each other and named parts.
 
 use doc::{
     Block, Document, History, Kind, Object, ObjectId, Op, Paragraph, Props, Run, Sheet, Snapshot,
@@ -105,9 +109,85 @@ fn len(doc: &Document, p: ObjectId) -> u32 {
     doc.paragraph(p).unwrap().len()
 }
 
-/// A paragraph, often the first, so that concurrent operations meet.
+/// Every paragraph, those in notes too, in reading order.
+fn every_paragraph(doc: &Document) -> Vec<ObjectId> {
+    doc.subtree(doc.root())
+        .into_iter()
+        .filter(|&id| doc.paragraph(id).is_some())
+        .collect()
+}
+
+/// A paragraph, often the first, so that concurrent operations meet; now
+/// and then one in a note.
 fn pick(doc: &Document, c: &mut Choices<'_>) -> ObjectId {
-    c.pick(&doc.paragraphs()).expect("a paragraph")
+    let all = if c.below(4) == 0 {
+        every_paragraph(doc)
+    } else {
+        doc.paragraphs()
+    };
+    c.pick(&all).expect("a paragraph")
+}
+
+/// Every note, in reading order.
+fn notes(doc: &Document) -> Vec<ObjectId> {
+    doc.subtree(doc.root())
+        .into_iter()
+        .filter(|&id| doc.is_note(id))
+        .collect()
+}
+
+/// A note of a paragraph or two, as `objects` for [`Op::InsertNote`], held
+/// by `paragraph`, with IDs from `ids`.
+fn note_objects(
+    c: &mut Choices<'_>,
+    ids: &mut u64,
+    paragraph: ObjectId,
+) -> Vec<(ObjectId, Object)> {
+    let note = fresh(ids);
+    let mut children = Vec::new();
+    let mut rest = Vec::new();
+    for _ in 0..1 + c.below(2) {
+        let (child, objects) = block(c, ids, note, Holds::Flow, 1, false);
+        children.push(child);
+        rest.extend(objects);
+    }
+    let mut props = Props::new();
+    if c.below(3) == 0 {
+        props.insert("series".into(), Value::Text("endnotes".into()));
+    }
+    let mut out = vec![(
+        note,
+        Object::Block(Block {
+            kind: Kind::Note,
+            parent: paragraph,
+            children,
+            props,
+        }),
+    )];
+    out.extend(rest);
+    out
+}
+
+/// A random operation on notes that's valid on `doc`: one inserted with
+/// its mark in a paragraph not in a note, or one deleted.
+fn note_op(doc: &Document, ids: &mut u64, c: &mut Choices<'_>) -> Op {
+    let existing = notes(doc);
+    if !existing.is_empty() && c.below(3) == 0 {
+        return Op::DeleteNote {
+            note: c.pick(&existing).expect("a note"),
+        };
+    }
+    let outside: Vec<ObjectId> = every_paragraph(doc)
+        .into_iter()
+        .filter(|&p| doc.note_of(p).is_none())
+        .collect();
+    let paragraph = c.pick(&outside).expect("a paragraph");
+    Op::InsertNote {
+        paragraph,
+        offset: c.offset(len(doc, paragraph)),
+        props: c.props(),
+        objects: note_objects(c, ids, paragraph),
+    }
 }
 
 fn insert(doc: &Document, c: &mut Choices<'_>) -> Op {
@@ -134,7 +214,12 @@ fn text_op(doc: &Document, ids: &mut u64, c: &mut Choices<'_>) -> Op {
     match c.below(6) {
         0 => insert(doc, c),
         1 if n > 0 => {
-            let offset = c.offset(n - 1);
+            // Now and then from a note's mark, or across one.
+            let marks = doc.paragraph(paragraph).unwrap().marks();
+            let offset = match c.pick(&marks) {
+                Some((at, _)) if c.below(2) == 0 => at.saturating_sub(c.below(2)),
+                _ => c.offset(n - 1),
+            };
             Op::DeleteText {
                 paragraph,
                 offset,
@@ -214,13 +299,15 @@ fn paragraph(c: &mut Choices<'_>, parent: ObjectId) -> Object {
 }
 
 /// A random block for `parent`, a container that holds `holds`: its ID
-/// and its objects, it first. `depth` bounds the nesting.
+/// and its objects, it first. `depth` bounds the nesting. Now and then a
+/// paragraph has a note's mark, and the note, where `marks` allows.
 fn block(
     c: &mut Choices<'_>,
     ids: &mut u64,
     parent: ObjectId,
     holds: Holds,
     depth: u32,
+    marks: bool,
 ) -> (ObjectId, Vec<(ObjectId, Object)>) {
     let id = fresh(ids);
     let kind = match holds {
@@ -237,13 +324,50 @@ fn block(
         ][c.below(5) as usize],
     };
     let Some(kind) = kind else {
-        return (id, vec![(id, paragraph(c, parent))]);
+        let mut objects = vec![(id, paragraph(c, parent))];
+        if marks && c.below(5) == 0 {
+            let note = note_objects(c, ids, id);
+            if let Object::Paragraph(p) = &mut objects[0].1 {
+                let at = c.offset(p.len());
+                let byte = p
+                    .text
+                    .char_indices()
+                    .nth(at as usize)
+                    .map_or(p.text.len(), |(b, _)| b);
+                p.text.insert(byte, doc::OBJECT);
+                let mut runs = Vec::new();
+                let mut pos = 0;
+                for run in &p.runs {
+                    if pos <= at && at < pos + run.len {
+                        runs.push(Run::new(at - pos, (*run.props).clone()));
+                        runs.push(Run::new(
+                            1,
+                            Props::from([(doc::NOTE.to_string(), Value::Ref(note[0].0))]),
+                        ));
+                        runs.push(Run::new(pos + run.len - at, (*run.props).clone()));
+                    } else {
+                        runs.push(run.clone());
+                    }
+                    pos += run.len;
+                }
+                if at == pos {
+                    runs.push(Run::new(
+                        1,
+                        Props::from([(doc::NOTE.to_string(), Value::Ref(note[0].0))]),
+                    ));
+                }
+                runs.retain(|r| r.len > 0);
+                p.runs = runs;
+            }
+            objects.extend(note);
+        }
+        return (id, objects);
     };
     let inner = match kind {
         Kind::List => Holds::Items,
         Kind::Table => Holds::Rows,
         Kind::Row | Kind::Rule => Holds::Paragraphs,
-        Kind::Item | Kind::Quote => Holds::Flow,
+        Kind::Item | Kind::Quote | Kind::Note => Holds::Flow,
     };
     // Now and then an empty container, as Markdown's "-" is an empty item;
     // a rule always.
@@ -255,7 +379,7 @@ fn block(
     let mut children = Vec::new();
     let mut rest = Vec::new();
     for _ in 0..count {
-        let (child, objects) = block(c, ids, id, inner, depth.saturating_sub(1));
+        let (child, objects) = block(c, ids, id, inner, depth.saturating_sub(1), marks);
         children.push(child);
         rest.extend(objects);
     }
@@ -291,7 +415,7 @@ fn holds(object: &Object) -> Holds {
             Kind::Table => Holds::Rows,
             // A rule holds nothing: a paragraph made for it is refused.
             Kind::Row | Kind::Rule => Holds::Paragraphs,
-            Kind::Item | Kind::Quote => Holds::Flow,
+            Kind::Item | Kind::Quote | Kind::Note => Holds::Flow,
         },
         _ => Holds::Flow,
     }
@@ -320,7 +444,8 @@ fn block_op_candidate(doc: &Document, ids: &mut u64, c: &mut Choices<'_>) -> Op 
     match c.below(4) {
         0 => {
             let parent = c.pick(&containers(doc)).expect("the story");
-            let (_, objects) = block(c, ids, parent, holds(doc.object(parent).unwrap()), 2);
+            let marks = doc.note_of(parent).is_none();
+            let (_, objects) = block(c, ids, parent, holds(doc.object(parent).unwrap()), 2, marks);
             Op::InsertBlock {
                 parent,
                 after: place(doc, parent, c),
@@ -372,10 +497,10 @@ fn op(doc: &Document, ids: &mut u64, c: &mut Choices<'_>) -> Op {
     if doc.sheet().is_some() && c.below(3) == 0 {
         return style_op(doc, ids, c);
     }
-    if c.below(5) < 2 {
-        block_op(doc, ids, c)
-    } else {
-        text_op(doc, ids, c)
+    match c.below(6) {
+        0 | 1 => block_op(doc, ids, c),
+        2 => note_op(doc, ids, c),
+        _ => text_op(doc, ids, c),
     }
 }
 
@@ -678,6 +803,130 @@ proptest! {
             | (Op::SetBase { .. } | Op::InsertStyle { .. }, Op::DeleteStyle { .. })
             | (Op::DeleteStyle { .. }, Op::SetBase { .. } | Op::InsertStyle { .. }) => {}
             _ => prop_assert!(false, "{}", why),
+        }
+    }
+
+    /// A note's mark deleted, by deleting text or the note, takes with it
+    /// every edit made meanwhile inside the note, and the two orders meet.
+    #[test]
+    fn a_deleted_mark_takes_the_edits_in_its_note(values in choices()) {
+        let c = &mut Choices { values: &values, at: 0 };
+        let mut ids = 1000;
+        let mut doc = document(c, &mut ids);
+        let insert = loop {
+            if let op @ Op::InsertNote { .. } = note_op(&doc, &mut ids, c) {
+                break op;
+            }
+        };
+        doc.apply(&insert).expect("it applies");
+        let Op::InsertNote { paragraph, objects, .. } = &insert else { unreachable!() };
+        let note = objects[0].0;
+        let (_, at) = doc.mark(note).expect("its mark");
+        let a = if c.below(2) == 0 {
+            Op::DeleteNote { note }
+        } else {
+            let start = at.saturating_sub(c.below(2));
+            let end = (at + 1 + c.below(2)).min(len(&doc, *paragraph));
+            Op::DeleteText { paragraph: *paragraph, offset: start, len: end - start }
+        };
+        // An edit inside the note: text in one of its paragraphs, or a
+        // block put in it, or deleted from it.
+        let inside: Vec<ObjectId> = doc.subtree(note).into_iter().filter(|&id| doc.paragraph(id).is_some()).collect();
+        let b = match (c.below(3), c.pick(&inside)) {
+            (0, Some(p)) => Op::InsertText { paragraph: p, offset: 0, text: "x".into(), runs: vec![Run::new(1, Props::new())] },
+            (1, Some(p)) if doc.children(note).len() > 1 => Op::DeleteBlock { block: p },
+            _ => {
+                let (_, objects) = block(c, &mut ids, note, Holds::Flow, 1, false);
+                Op::InsertBlock { parent: note, after: None, objects }
+            }
+        };
+        prop_assert!(doc.clone().apply(&b).is_ok(), "{:?}", b);
+        prop_assert!(rebase(&doc, &b, &a, false).is_empty(), "b over a is dropped");
+        for (x, y) in [(&a, &b), (&b, &a)] {
+            prop_assert!(!conflict(&doc, x, y));
+        }
+        let mut left = doc.clone();
+        left.apply(&a).unwrap();
+        left.apply_all(&rebase(&doc, &b, &a, false)).unwrap();
+        let mut right = doc.clone();
+        right.apply(&b).unwrap();
+        right.apply_all(&rebase(&doc, &a, &b, true)).unwrap();
+        prop_assert_eq!(&left, &right);
+        prop_assert!(left.object(note).is_none());
+    }
+
+    /// Notes and text meet by the rules alone: an operation on notes and
+    /// another on notes or text, M1's, are never dropped for each other.
+    #[test]
+    fn notes_and_text_never_conflict(values in choices()) {
+        let c = &mut Choices { values: &values, at: 0 };
+        let mut ids = 1000;
+        let doc = document(c, &mut ids);
+        let a = note_op(&doc, &mut ids, c);
+        let b = if c.below(2) == 0 { note_op(&doc, &mut ids, c) } else { text_op(&doc, &mut ids, c) };
+        for (x, y) in [(&a, &b), (&b, &a)] {
+            prop_assert!(!conflict(&doc, x, y), "a {:?}\nb {:?}\nfrom\n{:?}", x, y, doc);
+        }
+    }
+
+    /// Deleting text takes the notes whose marks are in it, with
+    /// everything in them, and leaves every other note as it was; its
+    /// inverse brings them back exactly.
+    #[test]
+    fn deleting_text_takes_the_notes_its_marks_name(values in choices()) {
+        let c = &mut Choices { values: &values, at: 0 };
+        let mut ids = 1000;
+        let mut doc = document(c, &mut ids);
+        for _ in 0..1 + c.below(3) {
+            let op = note_op(&doc, &mut ids, c);
+            doc.apply(&op).expect("a generated operation applies");
+        }
+        let marked: Vec<ObjectId> = every_paragraph(&doc)
+            .into_iter()
+            .filter(|&p| doc.paragraph(p).is_some_and(|p| p.has_marks()))
+            .collect();
+        let Some(paragraph) = c.pick(&marked) else {
+            return Ok(());
+        };
+        let n = len(&doc, paragraph);
+        let offset = c.offset(n - 1);
+        let delete = Op::DeleteText { paragraph, offset, len: 1 + c.below(n - offset) };
+        let before = doc.clone();
+        let inverse = doc.apply(&delete).expect("it applies");
+        for note in notes(&before) {
+            let (p, at) = before.mark(note).expect("a mark");
+            let gone = p == paragraph && at >= offset && at < offset + (len(&before, p) - len(&doc, p));
+            if gone {
+                prop_assert!(before.subtree(note).iter().all(|&id| doc.object(id).is_none()), "{} went whole", note);
+            } else {
+                prop_assert_eq!(
+                    before.subtree(note).iter().map(|&id| before.object(id)).collect::<Vec<_>>(),
+                    doc.subtree(note).iter().map(|&id| doc.object(id)).collect::<Vec<_>>(),
+                    "{} stays as it was", note
+                );
+            }
+        }
+        prop_assert!(Document::from_snapshot(doc.to_snapshot()).is_ok());
+        doc.apply_all(&inverse).expect("the inverse applies");
+        prop_assert_eq!(doc, before);
+    }
+
+    /// Whatever edits are made, every note is held by the paragraph whose
+    /// mark names it, and the document reads back from its snapshot.
+    #[test]
+    fn notes_stay_with_their_marks(values in choices()) {
+        let c = &mut Choices { values: &values, at: 0 };
+        let mut ids = 1000;
+        let mut doc = document(c, &mut ids);
+        for _ in 0..1 + c.below(12) {
+            let op = op(&doc, &mut ids, c);
+            doc.apply(&op).expect("a generated operation applies");
+            for note in notes(&doc) {
+                let (p, _) = doc.mark(note).expect("a note has its mark");
+                prop_assert_eq!(doc.parent(note), Some(p));
+                prop_assert!(doc.note_of(p).is_none(), "{} is in a note", note);
+            }
+            prop_assert!(Document::from_snapshot(doc.to_snapshot()).is_ok(), "after {:?}", op);
         }
     }
 
@@ -1002,6 +1251,95 @@ mod ties {
         assert_eq!(texts(&both(&doc, &insert(p, 1, "XY"), &delete)), ["hXYo"]);
         assert_eq!(texts(&both(&doc, &insert(p, 2, "XY"), &delete)), ["hXYo"]);
         assert_eq!(texts(&both(&doc, &insert(p, 4, "XY"), &delete)), ["hXYo"]);
+    }
+
+    /// A note of one paragraph saying `text`, its mark at `offset` in `p`,
+    /// the note `id` and its paragraph the next ID.
+    fn note(p: ObjectId, offset: u32, id: u64, text: &str) -> Op {
+        let n = ObjectId(id);
+        Op::InsertNote {
+            paragraph: p,
+            offset,
+            props: Props::new(),
+            objects: vec![
+                (
+                    n,
+                    Object::Block(Block {
+                        kind: Kind::Note,
+                        parent: p,
+                        children: vec![ObjectId(id + 1)],
+                        props: Props::new(),
+                    }),
+                ),
+                (
+                    ObjectId(id + 1),
+                    Object::Paragraph(Paragraph {
+                        parent: n,
+                        text: text.into(),
+                        runs: plain(text),
+                        props: Props::new(),
+                    }),
+                ),
+            ],
+        }
+    }
+
+    /// A note's mark inserted inside a stretch deleted meanwhile stays, as
+    /// text would, with its note.
+    #[test]
+    fn a_mark_inserted_inside_a_deletion_stays() {
+        let (doc, p) = hello();
+        let delete = Op::DeleteText {
+            paragraph: p,
+            offset: 1,
+            len: 3,
+        };
+        let insert = note(p, 2, 50, "A note.");
+        for d in [both(&doc, &insert, &delete), both(&doc, &delete, &insert)] {
+            assert_eq!(texts(&d), ["h\u{fffc}o"]);
+            assert_eq!(d.mark(ObjectId(50)), Some((p, 1)));
+            assert_eq!(d.paragraph(ObjectId(51)).unwrap().text, "A note.");
+        }
+    }
+
+    /// A mark deleted twice, by deleting text and its note, goes once,
+    /// with its note, and the rest of the text with it.
+    #[test]
+    fn a_mark_deleted_twice_goes_once() {
+        let (mut doc, p) = hello();
+        doc.apply(&note(p, 2, 50, "A note.")).unwrap();
+        let text = Op::DeleteText {
+            paragraph: p,
+            offset: 1,
+            len: 3,
+        };
+        let gone = Op::DeleteNote { note: ObjectId(50) };
+        for d in [both(&doc, &text, &gone), both(&doc, &gone, &text)] {
+            assert_eq!(texts(&d), ["hlo"]);
+            assert!(d.object(ObjectId(50)).is_none() && d.object(ObjectId(51)).is_none());
+        }
+    }
+
+    /// An edit inside a note whose mark is deleted meanwhile goes with it.
+    #[test]
+    fn a_deleted_mark_takes_the_edits_in_its_note() {
+        let (mut doc, p) = hello();
+        doc.apply(&note(p, 2, 50, "A note.")).unwrap();
+        let typed = insert(ObjectId(51), 0, "Still ");
+        let text = Op::DeleteText {
+            paragraph: p,
+            offset: 2,
+            len: 1,
+        };
+        for d in [both(&doc, &text, &typed), both(&doc, &typed, &text)] {
+            assert_eq!(texts(&d), ["hello"]);
+            assert!(d.object(ObjectId(51)).is_none());
+        }
+        // Its inverse brings the note back as it was.
+        let mut d = doc.clone();
+        let inverse = d.apply(&text).unwrap();
+        d.apply_all(&inverse).unwrap();
+        assert_eq!(d, doc);
     }
 
     #[test]

@@ -98,6 +98,334 @@ fn both(doc: &Document, first: &Op, second: &Op) -> Document {
     d
 }
 
+/// A note of one paragraph saying `text`, its mark at `offset` in
+/// `paragraph`: the note `id`, its paragraph `id + 1`.
+fn insert_note(paragraph: ObjectId, offset: u32, id: u64, text: &str) -> Op {
+    let note = ObjectId(id);
+    Op::InsertNote {
+        paragraph,
+        offset,
+        props: Props::new(),
+        objects: vec![
+            (note, container(Kind::Note, paragraph, &[id + 1])),
+            (ObjectId(id + 1), para(note, text)),
+        ],
+    }
+}
+
+/// A note is a block its paragraph holds, named by a mark in its text
+/// (review 65vs1375): inserted and deleted with its mark, carried by
+/// splits and joins, taken by deleting the text its mark is in, and never
+/// otherwise made, moved or deleted as a block; all of it undone exactly.
+#[test]
+fn a_note_lives_and_dies_with_its_mark() {
+    let mut doc = three();
+    let (one, two) = (ObjectId(1), ObjectId(10));
+    let before = doc.clone();
+    let inverse = doc.apply(&insert_note(one, 2, 50, "A note.")).unwrap();
+    assert_eq!(texts(&doc), ["on\u{fffc}e", "two", "three"]);
+    assert_eq!(doc.notes(one), [ObjectId(50)]);
+    assert_eq!(doc.mark(ObjectId(50)), Some((one, 2)));
+    assert_eq!(doc.parent(ObjectId(50)), Some(one));
+    assert_eq!(doc.note_of(ObjectId(51)), Some(ObjectId(50)));
+    assert_eq!(doc.subtree(one), [one, ObjectId(50), ObjectId(51)]);
+    assert!(doc.dump().contains("#50 note in #1 [#51] {}"));
+    // Its paragraph isn't the story's, in reading order.
+    assert_eq!(doc.paragraphs(), [one, two, ObjectId(11)]);
+    let with = doc.clone();
+    doc.apply_all(&inverse).unwrap();
+    assert_eq!(doc, before);
+    doc = with.clone();
+
+    // A split carries it to the paragraph its mark goes to, and the join
+    // back.
+    let split = Op::SplitParagraph {
+        paragraph: one,
+        offset: 1,
+        new: ObjectId(60),
+        new_props: Props::new(),
+    };
+    let undo = doc.apply(&split).unwrap();
+    assert_eq!(doc.mark(ObjectId(50)), Some((ObjectId(60), 1)));
+    assert_eq!(doc.parent(ObjectId(50)), Some(ObjectId(60)));
+    doc.apply_all(&undo).unwrap();
+    assert_eq!(doc, with);
+    // A join carries the next paragraph's notes to the one it joins.
+    doc.apply(&insert_note(two, 3, 70, "Another.")).unwrap();
+    let two_notes = doc.clone();
+    let undo = doc
+        .apply(&Op::JoinParagraphs {
+            paragraph: one,
+            offset: 4,
+            next: two,
+        })
+        .unwrap();
+    assert_eq!(doc.notes(one), [ObjectId(50), ObjectId(70)]);
+    assert_eq!(doc.mark(ObjectId(70)), Some((one, 7)));
+    doc.apply_all(&undo).unwrap();
+    assert_eq!(doc, two_notes);
+
+    // Deleting text takes the notes its marks name, and undoing brings
+    // them back, the text around them as it was.
+    doc.apply(&Op::SetCharProp {
+        paragraph: one,
+        offset: 0,
+        len: 4,
+        key: "bold".into(),
+        value: Some(Value::Bool(true)),
+    })
+    .unwrap();
+    let bold = doc.clone();
+    let undo = doc
+        .apply(&Op::DeleteText {
+            paragraph: one,
+            offset: 1,
+            len: 3,
+        })
+        .unwrap();
+    assert_eq!(texts(&doc), ["o", "two\u{fffc}", "three"]);
+    assert!(doc.object(ObjectId(50)).is_none() && doc.object(ObjectId(51)).is_none());
+    assert!(matches!(
+        undo.as_slice(),
+        [
+            Op::InsertText { .. },
+            Op::InsertNote { .. },
+            Op::InsertText { .. }
+        ]
+    ));
+    doc.apply_all(&undo).unwrap();
+    assert_eq!(doc, bold);
+
+    // Deleting a paragraph takes its notes; deleting the note alone takes
+    // its mark; both undo.
+    let undo = doc.apply(&Op::DeleteBlock { block: two }).unwrap();
+    assert!(doc.object(ObjectId(70)).is_none() && doc.object(ObjectId(71)).is_none());
+    doc.apply_all(&undo).unwrap();
+    assert_eq!(doc, bold);
+    let undo = doc.apply(&Op::DeleteNote { note: ObjectId(50) }).unwrap();
+    assert_eq!(texts(&doc), ["one", "two\u{fffc}", "three"]);
+    assert!(doc.object(ObjectId(51)).is_none());
+    doc.apply_all(&undo).unwrap();
+    assert_eq!(doc, bold);
+}
+
+/// What would make a mark without its note, a note without its mark, or a
+/// note in a note, is refused, and changes nothing.
+#[test]
+fn notes_are_refused_where_they_cant_be() {
+    let mut doc = three();
+    let (one, two) = (ObjectId(1), ObjectId(10));
+    doc.apply(&insert_note(one, 2, 50, "A note.")).unwrap();
+    let before = doc.clone();
+    let mark = Props::from([("note".to_string(), Value::Ref(ObjectId(50)))]);
+    for (op, error) in [
+        // A mark typed, or set, without its note.
+        (
+            Op::InsertText {
+                paragraph: two,
+                offset: 0,
+                text: "\u{fffc}".into(),
+                runs: vec![Run::new(1, mark.clone())],
+            },
+            Error::Mark(two),
+        ),
+        (
+            Op::SetCharProp {
+                paragraph: two,
+                offset: 0,
+                len: 1,
+                key: "note".into(),
+                value: Some(Value::Ref(ObjectId(50))),
+            },
+            Error::Mark(two),
+        ),
+        (
+            Op::SetCharProp {
+                paragraph: one,
+                offset: 2,
+                len: 1,
+                key: "note".into(),
+                value: None,
+            },
+            Error::Mark(one),
+        ),
+        // A note deleted or moved as a block.
+        (
+            Op::DeleteBlock {
+                block: ObjectId(50),
+            },
+            Error::Note(ObjectId(50)),
+        ),
+        (
+            Op::MoveBlock {
+                block: ObjectId(50),
+                parent: doc.root(),
+                after: None,
+            },
+            Error::WrongKind {
+                parent: doc.root(),
+                child: ObjectId(50),
+            },
+        ),
+        // A block moved into a note, or out of one.
+        (
+            Op::MoveBlock {
+                block: two,
+                parent: ObjectId(50),
+                after: None,
+            },
+            Error::AcrossNote {
+                block: two,
+                parent: ObjectId(50),
+            },
+        ),
+        (
+            Op::MoveBlock {
+                block: ObjectId(51),
+                parent: doc.root(),
+                after: None,
+            },
+            Error::AcrossNote {
+                block: ObjectId(51),
+                parent: doc.root(),
+            },
+        ),
+        // A note in a note, by its mark or in a block put in one.
+        (
+            insert_note(ObjectId(51), 0, 80, "Inner."),
+            Error::NoteInNote(ObjectId(51)),
+        ),
+        (
+            Op::InsertBlock {
+                parent: ObjectId(50),
+                after: None,
+                objects: vec![
+                    (
+                        ObjectId(80),
+                        Object::Paragraph(Paragraph {
+                            parent: ObjectId(50),
+                            text: "\u{fffc}".into(),
+                            runs: vec![Run::new(
+                                1,
+                                Props::from([("note".to_string(), Value::Ref(ObjectId(81)))]),
+                            )],
+                            props: Props::new(),
+                        }),
+                    ),
+                    (ObjectId(81), container(Kind::Note, ObjectId(80), &[82])),
+                    (ObjectId(82), para(ObjectId(81), "Inner.")),
+                ],
+            },
+            Error::NoteInNote(ObjectId(80)),
+        ),
+        // A note put as a block, rather than with its mark.
+        (
+            Op::InsertBlock {
+                parent: doc.root(),
+                after: None,
+                objects: vec![(ObjectId(80), container(Kind::Note, doc.root(), &[]))],
+            },
+            Error::WrongKind {
+                parent: doc.root(),
+                child: ObjectId(80),
+            },
+        ),
+        // A paragraph inserted with a mark whose note isn't with it.
+        (
+            Op::InsertBlock {
+                parent: doc.root(),
+                after: None,
+                objects: vec![(
+                    ObjectId(80),
+                    Object::Paragraph(Paragraph {
+                        parent: doc.root(),
+                        text: "\u{fffc}".into(),
+                        runs: vec![Run::new(1, mark.clone())],
+                        props: Props::new(),
+                    }),
+                )],
+            },
+            Error::Mark(ObjectId(80)),
+        ),
+        (
+            Op::DeleteNote { note: ObjectId(51) },
+            Error::NoSuchBlock(ObjectId(51)),
+        ),
+    ] {
+        assert_eq!(doc.apply(&op), Err(error), "{op:?}");
+        assert_eq!(doc, before);
+    }
+    // A note that isn't one, or names its mark itself.
+    let mut bad = insert_note(two, 0, 80, "x");
+    if let Op::InsertNote { props, .. } = &mut bad {
+        props.insert("note".into(), Value::Ref(ObjectId(80)));
+    }
+    assert_eq!(doc.apply(&bad), Err(Error::Malformed(ObjectId(80))));
+    let mut bad = insert_note(two, 0, 80, "x");
+    if let Op::InsertNote { objects, .. } = &mut bad {
+        objects[0].1 = container(Kind::Quote, two, &[81]);
+    }
+    assert_eq!(doc.apply(&bad), Err(Error::Malformed(ObjectId(80))));
+    assert_eq!(doc, before);
+    // Blocks move inside a note, and paragraphs with notes outside them.
+    let moved = Op::MoveBlock {
+        block: one,
+        parent: doc.root(),
+        after: Some(ObjectId(11)),
+    };
+    assert!(doc.clone().apply(&moved).is_ok());
+}
+
+/// A snapshot whose marks and notes don't hold together is refused.
+#[test]
+fn snapshots_of_notes_are_checked() {
+    let mut doc = three();
+    doc.apply(&insert_note(ObjectId(1), 2, 50, "A note."))
+        .unwrap();
+    let good = doc.to_snapshot();
+    assert!(Document::from_snapshot(good.clone()).is_ok());
+    type Objects = Vec<(ObjectId, Object)>;
+    let edit = |f: &dyn Fn(&mut Objects)| {
+        let mut s = good.clone();
+        s.next_id = 100;
+        f(&mut s.objects);
+        Document::from_snapshot(s)
+    };
+    let with_mark = |objects: &mut Objects, id: u64, run: Run, text: &str| {
+        if let Object::Paragraph(p) = &mut objects.iter_mut().find(|(i, _)| i.0 == id).unwrap().1 {
+            p.text = text.into();
+            p.runs = vec![run];
+        }
+    };
+    let names = |n: u64| Props::from([("note".to_string(), Value::Ref(ObjectId(n)))]);
+    // The mark gone: the note is stray.
+    assert_eq!(
+        edit(&|o| with_mark(o, 1, Run::new(3, Props::new()), "one")),
+        Err(SnapshotError::Stray(ObjectId(50)))
+    );
+    // A mark that isn't OBJECT, or longer than one character.
+    assert_eq!(
+        edit(&|o| with_mark(o, 1, Run::new(1, names(50)), "x")),
+        Err(SnapshotError::BadMark(ObjectId(1)))
+    );
+    assert_eq!(
+        edit(&|o| with_mark(o, 1, Run::new(2, names(50)), "\u{fffc}\u{fffc}")),
+        Err(SnapshotError::BadMark(ObjectId(1)))
+    );
+    // A second mark of the same note, in another paragraph.
+    assert_eq!(
+        edit(&|o| with_mark(o, 10, Run::new(1, names(50)), "\u{fffc}")),
+        Err(SnapshotError::BadMark(ObjectId(10)))
+    );
+    // A note in a note.
+    let nested = edit(&|o| {
+        with_mark(o, 51, Run::new(1, names(90)), "\u{fffc}");
+        o.push((ObjectId(90), container(Kind::Note, ObjectId(51), &[91])));
+        o.push((ObjectId(91), para(ObjectId(90), "Inner.")));
+    });
+    assert_eq!(nested, Err(SnapshotError::NoteInNote(ObjectId(90))));
+}
+
 #[test]
 fn blocks_nest_and_read_in_order() {
     let mut doc = three();

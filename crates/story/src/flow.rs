@@ -330,7 +330,7 @@ pub fn flow(document: &Document, sheet: &StyleSheet, width: i64) -> Flow {
             // An item hands its marker on to its first block; a row out of
             // a table can't be, as rows are only ever in tables; and a rule
             // holds nothing.
-            Kind::Item | Kind::Row | Kind::Rule => {
+            Kind::Item | Kind::Row | Kind::Rule | Kind::Note => {
                 for (i, &c) in block.children.iter().enumerate() {
                     let mut p = inner.clone();
                     if i > 0 {

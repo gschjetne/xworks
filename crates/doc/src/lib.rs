@@ -10,7 +10,10 @@
 //!   properties of its own ([`Props`]), and containers ([`Block`]) of each
 //!   [`Kind`]: lists of items, quotes, and tables of rows of cells; and
 //!   rules, which hold nothing. Headings and code blocks are paragraphs,
-//!   set apart by their style. Beside the story there may be a [`Sheet`],
+//!   set apart by their style. A note ([`Kind::Note`]) holds blocks too,
+//!   and is held by the paragraph whose text has its mark, an [`OBJECT`]
+//!   character whose run names it ([`NOTE`]); it lives and dies with its
+//!   mark. Beside the story there may be a [`Sheet`],
 //!   the document's own stylesheet: [`Style`]s of each [`StyleKind`], each
 //!   based on another of its kind in a chain of any depth, and named parts
 //!   styles refer to (faces, colours, tab layouts and list definitions),
@@ -34,18 +37,30 @@
 //!   `documents_go_between_threads`).
 //! - **Valid means:** the root is a story, and the story is a tree: every
 //!   object but the root, the stylesheet and its styles is held by exactly
-//!   one container, of a kind that can hold it ([`Object::holds`]); there's
-//!   always a paragraph somewhere in it, though containers may be empty;
-//!   each paragraph's runs cover its text exactly, normalized; there's at
-//!   most one stylesheet; and every style is based on a style of its own
-//!   kind, never on itself through any chain, and parts on nothing. A
-//!   document is always valid: operations keep it so, and
+//!   one container, of a kind that can hold it ([`Object::holds`]), but a
+//!   note, held by the paragraph one mark in its text names it from;
+//!   there's always a paragraph somewhere in it, though containers may be
+//!   empty; each paragraph's runs cover its text exactly, normalized; no
+//!   note holds a note; there's at most one stylesheet; and every style is
+//!   based on a style of its own kind, never on itself through any chain,
+//!   and parts on nothing. A document is always valid: operations keep it
+//!   so, and
 //!   [`Document::from_snapshot`] refuses a snapshot that isn't, saying why
 //!   ([`SnapshotError`]) (`tests/properties.rs`,
 //!   `documents_survive_storing_as_snapshots`, whose random edits always
 //!   leave a valid snapshot, and `broken_snapshots_are_refused`;
-//!   `tests/blocks.rs`, `snapshots_of_trees_are_checked`;
-//!   `tests/styles.rs`, `broken_stylesheets_are_refused`).
+//!   `tests/blocks.rs`, `snapshots_of_trees_are_checked` and
+//!   `snapshots_of_notes_are_checked`; `tests/styles.rs`,
+//!   `broken_stylesheets_are_refused`).
+//! - **A note lives and dies with its mark:** only [`Op::InsertNote`]
+//!   makes a mark and [`Op::DeleteNote`] or deleting the text it's in
+//!   unmakes one, each with the note and everything in it; splits and
+//!   joins carry notes to the paragraph their marks go to; nothing else
+//!   moves, deletes or makes a note, nor a block across a note's edge
+//!   (`tests/blocks.rs`, `a_note_lives_and_dies_with_its_mark` and
+//!   `notes_are_refused_where_they_cant_be`; `tests/properties.rs`,
+//!   `notes_stay_with_their_marks` and
+//!   `deleting_text_takes_the_notes_its_marks_name`).
 //! - **Addresses.** Objects are addressed by ID, never by index, and
 //!   [`Document::new_id`] never gives out an ID the document ever held,
 //!   deleted ones and those in a snapshot it was read from included
@@ -80,11 +95,14 @@
 //!   [`Snapshot`] reads back equal (`documents_survive_storing_as_snapshots`).
 //! - **Rebasing converges:** either order of two concurrent operations,
 //!   each rebased over the other, gives the same document, by the rules
-//!   [`rebase`] lists. M1's operations always meet by those rules; only
-//!   deletions and moves of blocks, and bases of styles, ever conflict,
-//!   and then the first wins (`tests/properties.rs`, `rebasing_converges`,
-//!   `m1s_operations_never_conflict`, `only_deletions_and_moves_conflict`,
-//!   and the `ties` modules there and in `tests/blocks.rs`).
+//!   [`rebase`] lists. M1's operations always meet by those rules, and so
+//!   do notes' with text and each other; only deletions and moves of
+//!   blocks, and bases of styles, ever conflict, and then the first wins
+//!   (`tests/properties.rs`, `rebasing_converges`,
+//!   `m1s_operations_never_conflict`, `notes_and_text_never_conflict`,
+//!   `a_deleted_mark_takes_the_edits_in_its_note`,
+//!   `only_deletions_and_moves_conflict`, and the `ties` modules there and
+//!   in `tests/blocks.rs`).
 //! - **Styles never loop:** a base that would make a style based on
 //!   itself is refused, and of two concurrent ones that would together,
 //!   the one rebased over the other is dropped (`tests/properties.rs`,
@@ -131,8 +149,8 @@ mod props;
 mod rebase;
 
 pub use document::{
-    Block, Document, Kind, Object, Paragraph, Sheet, Snapshot, SnapshotError, Story, Style,
-    StyleKind,
+    Block, Document, Kind, NOTE, OBJECT, Object, Paragraph, Sheet, Snapshot, SnapshotError, Story,
+    Style, StyleKind, mark_of,
 };
 pub use history::{History, Transaction};
 pub use id::ObjectId;

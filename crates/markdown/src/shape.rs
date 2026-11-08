@@ -126,6 +126,8 @@ pub(crate) fn shape_of(document: &Document, sheet: &StyleSheet, id: ObjectId) ->
                     Kind::Table => Form::Table,
                     Kind::Row => Form::Row,
                     Kind::Rule => Form::Rule,
+                    // A note is its mark's paragraph's, never a child.
+                    Kind::Note => continue,
                 };
                 out.push(Node { depth, form });
                 if b.kind == Kind::Table {

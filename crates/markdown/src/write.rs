@@ -658,6 +658,8 @@ impl<'a> Writer<'a> {
                 Kind::Table => self.table(id)?,
                 Kind::Row => {}
                 Kind::Rule => self.rule(id)?,
+                // A note is its mark's paragraph's, never a child.
+                Kind::Note => {}
             },
             Object::Story(_) | Object::Sheet(_) | Object::Style(_) => {}
         }

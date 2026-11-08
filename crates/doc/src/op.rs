@@ -150,6 +150,28 @@ pub enum Op {
         /// The style it's based on from now on, if any.
         base: Option<ObjectId>,
     },
+    /// Inserts a note with everything in it, and its mark: the character
+    /// [`crate::OBJECT`] in a paragraph's text, whose run names the note
+    /// ([`crate::NOTE`]). The paragraph mustn't be in a note.
+    InsertNote {
+        /// The paragraph its mark goes in, which holds it.
+        paragraph: ObjectId,
+        /// Where its mark goes.
+        offset: u32,
+        /// The mark's character properties, but [`crate::NOTE`], which
+        /// names the note.
+        props: Props,
+        /// The note and everything in it, each by an ID unused until now:
+        /// the note first, a block of [`crate::Kind::Note`] whose parent is
+        /// `paragraph`, then the rest in reading order, none of them a
+        /// note.
+        objects: Vec<(ObjectId, Object)>,
+    },
+    /// Deletes a note with everything in it, and its mark.
+    DeleteNote {
+        /// The note.
+        note: ObjectId,
+    },
 }
 
 /// Why an operation couldn't be applied. A failed operation changes nothing.
@@ -268,5 +290,24 @@ pub enum Error {
         style: ObjectId,
         /// A style based on it.
         by: ObjectId,
+    },
+    /// A note's mark made, or unmade, otherwise than by inserting or
+    /// deleting its note: text inserted with a run naming a note, or a
+    /// character property setting one.
+    #[error("{0}'s text takes a note's mark only with its note")]
+    Mark(ObjectId),
+    /// A note in a note, which notes don't hold.
+    #[error("{0} is in a note, which can't hold a note")]
+    NoteInNote(ObjectId),
+    /// A note deleted or moved as a block, which goes only with its mark.
+    #[error("{0} is a note, which goes with its mark")]
+    Note(ObjectId),
+    /// A block moved into a note from outside it, or out of one.
+    #[error("{block} can't move across a note's edge to {parent}")]
+    AcrossNote {
+        /// The block.
+        block: ObjectId,
+        /// Where it would go.
+        parent: ObjectId,
     },
 }

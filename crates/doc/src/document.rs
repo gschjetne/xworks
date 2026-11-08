@@ -45,6 +45,25 @@ impl Paragraph {
     pub fn is_empty(&self) -> bool {
         self.runs.is_empty()
     }
+
+    /// The notes its text's marks name, each with its mark's offset, in
+    /// order.
+    pub fn marks(&self) -> Vec<(u32, ObjectId)> {
+        let mut out = Vec::new();
+        let mut at = 0;
+        for run in &self.runs {
+            if let Some(note) = mark_of(&run.props) {
+                out.push((at, note));
+            }
+            at += run.len;
+        }
+        out
+    }
+
+    /// Whether its text has a note's mark.
+    pub fn has_marks(&self) -> bool {
+        self.runs.iter().any(|r| mark_of(&r.props).is_some())
+    }
 }
 
 /// What a container is, and so what it can hold. Files store kinds by
@@ -66,6 +85,12 @@ pub enum Kind {
     /// A rule across the text, as Markdown's thematic break: it holds
     /// nothing.
     Rule,
+    /// A note, a footnote or an endnote: blocks, as a story holds them,
+    /// but no notes. It's held by the paragraph whose text has its mark,
+    /// the character [`OBJECT`] whose run names it ([`NOTE`]), which is
+    /// its parent, and it lives and dies with its mark (project owner,
+    /// 2026-10-31, review 65vs1375).
+    Note,
 }
 
 impl Kind {
@@ -78,7 +103,25 @@ impl Kind {
             Kind::Table => "table",
             Kind::Row => "row",
             Kind::Rule => "rule",
+            Kind::Note => "note",
         }
+    }
+}
+
+/// The key of a run's property that makes its character a note's mark: a
+/// reference to the note ([`Kind::Note`]). It's structure, not formatting:
+/// only [`Op::InsertNote`] sets it, and the note goes with its mark.
+pub const NOTE: &str = "note";
+
+/// The character a note's mark is, as a picture's is: U+FFFC OBJECT
+/// REPLACEMENT CHARACTER.
+pub const OBJECT: char = '\u{fffc}';
+
+/// The note a run with `props` is the mark of, if it's one.
+pub fn mark_of(props: &Props) -> Option<ObjectId> {
+    match props.get(NOTE) {
+        Some(crate::Value::Ref(id)) => Some(*id),
+        _ => None,
     }
 }
 
@@ -224,10 +267,12 @@ impl Object {
         )
     }
 
-    /// Whether it can hold `child`: a story, an item or a quote holds
-    /// paragraphs, lists, quotes, tables and rules; a list holds items; a
-    /// table holds rows; a row holds paragraphs; a rule holds nothing; and
-    /// the stylesheet holds styles.
+    /// Whether it can hold `child` among its children: a story, an item, a
+    /// quote or a note holds paragraphs, lists, quotes, tables and rules; a
+    /// list holds items; a table holds rows; a row holds paragraphs; a rule
+    /// holds nothing; and the stylesheet holds styles. A note is held by
+    /// the paragraph its mark is in, which lists no children, so nothing
+    /// holds one here.
     pub fn holds(&self, child: &Object) -> bool {
         let flow = matches!(
             child,
@@ -242,7 +287,7 @@ impl Object {
             Object::Paragraph(_) | Object::Style(_) => false,
             Object::Sheet(_) => matches!(child, Object::Style(_)),
             Object::Block(b) => match b.kind {
-                Kind::Item | Kind::Quote => flow,
+                Kind::Item | Kind::Quote | Kind::Note => flow,
                 Kind::List => matches!(
                     child,
                     Object::Block(Block {
@@ -383,6 +428,15 @@ pub enum SnapshotError {
     /// A style based on itself, through a chain of bases.
     #[error("{0} is based on itself")]
     Loop(ObjectId),
+    /// A paragraph whose text has a mark that isn't one of a note of its
+    /// own: a run naming a note that's longer than one character, isn't
+    /// [`OBJECT`], or names what isn't a note the paragraph holds, or a
+    /// note named twice.
+    #[error("{0} has a mark that isn't one of its own notes'")]
+    BadMark(ObjectId),
+    /// A note in a note, which notes don't hold.
+    #[error("{0} is a note in a note")]
+    NoteInNote(ObjectId),
 }
 
 /// A set of object IDs, as checking a snapshot needs: a bit for each ID
@@ -519,6 +573,33 @@ impl Document {
                     return Err(SnapshotError::Stray(c));
                 }
             }
+            // A paragraph's notes are named by its marks, each once: a run
+            // of one OBJECT character naming a note whose parent it is.
+            if let Object::Paragraph(p) = &**object
+                && p.runs.iter().any(|r| r.props.contains_key(NOTE))
+            {
+                let mut chars = p.text.chars();
+                for run in &p.runs {
+                    let first = chars.next();
+                    for _ in 1..run.len {
+                        chars.next();
+                    }
+                    if !run.props.contains_key(NOTE) {
+                        continue;
+                    }
+                    let note = mark_of(&run.props)
+                        .filter(|_| run.len == 1 && first == Some(OBJECT))
+                        .filter(|&n| {
+                            document
+                                .block(n)
+                                .is_some_and(|b| b.kind == Kind::Note && b.parent == id)
+                        });
+                    match note {
+                        Some(n) if listed.insert(n) => {}
+                        _ => return Err(SnapshotError::BadMark(id)),
+                    }
+                }
+            }
         }
         // Every object, in order of ID.
         for &(id, _) in &entries {
@@ -542,6 +623,15 @@ impl Document {
         }
         if let Some(&(stray, _)) = entries.iter().find(|(id, _)| !reached.contains(*id)) {
             return Err(SnapshotError::Stray(stray));
+        }
+        // No note holds a note: no paragraph in one has a mark. Notes are
+        // apart from each other, so this walks each object once.
+        for &(id, object) in &entries {
+            if matches!(&**object, Object::Block(b) if b.kind == Kind::Note)
+                && let Some(inner) = document.marked_in(id)
+            {
+                return Err(SnapshotError::NoteInNote(inner));
+            }
         }
         if document.paragraphs == 0 {
             return Err(SnapshotError::EmptyStory(document.root));
@@ -742,22 +832,82 @@ impl Document {
         false
     }
 
-    /// `id` and everything inside it, in reading order.
+    /// `id` and everything inside it, in reading order: a paragraph's
+    /// notes, each with everything in it, right after the paragraph.
     pub fn subtree(&self, id: ObjectId) -> Vec<ObjectId> {
         let mut out = Vec::new();
         let mut stack = vec![id];
         while let Some(x) = stack.pop() {
-            if self.object(x).is_none() {
+            let Some(object) = self.object(x) else {
                 continue;
-            }
+            };
             out.push(x);
-            stack.extend(self.children(x).iter().rev());
+            match object {
+                Object::Paragraph(p) if p.has_marks() => {
+                    stack.extend(p.marks().iter().rev().map(|&(_, n)| n));
+                }
+                _ => stack.extend(self.children(x).iter().rev()),
+            }
         }
         out
     }
 
+    /// The notes paragraph `id`'s marks name, in the order of its text:
+    /// none if it's not a paragraph.
+    pub fn notes(&self, id: ObjectId) -> Vec<ObjectId> {
+        match self.paragraph(id) {
+            Some(p) => p.marks().into_iter().map(|(_, n)| n).collect(),
+            None => Vec::new(),
+        }
+    }
+
+    /// Whether `id` is a note.
+    pub fn is_note(&self, id: ObjectId) -> bool {
+        self.block(id).is_some_and(|b| b.kind == Kind::Note)
+    }
+
+    /// The note `id` is in, or is, if it's in one.
+    pub fn note_of(&self, id: ObjectId) -> Option<ObjectId> {
+        let mut at = Some(id);
+        while let Some(x) = at {
+            if self.is_note(x) {
+                return Some(x);
+            }
+            at = self.parent(x);
+        }
+        None
+    }
+
+    /// Where note `note`'s mark is: the paragraph holding it, and its
+    /// offset there.
+    pub fn mark(&self, note: ObjectId) -> Option<(ObjectId, u32)> {
+        let paragraph = self.block(note).filter(|b| b.kind == Kind::Note)?.parent;
+        let p = self.paragraph(paragraph)?;
+        let offset = p.marks().into_iter().find(|&(_, n)| n == note)?.0;
+        Some((paragraph, offset))
+    }
+
+    /// A note named by a mark in a paragraph inside `id`, walking its
+    /// children alone, if there's one.
+    fn marked_in(&self, id: ObjectId) -> Option<ObjectId> {
+        let mut stack = vec![id];
+        while let Some(x) = stack.pop() {
+            match self.object(x) {
+                Some(Object::Paragraph(p)) => {
+                    if let Some(&(_, n)) = p.marks().first() {
+                        return Some(n);
+                    }
+                }
+                Some(object) => stack.extend(object.children()),
+                None => {}
+            }
+        }
+        None
+    }
+
     /// Every paragraph of the story, in reading order: headings, list
-    /// items' paragraphs and tables' cells, row by row, included.
+    /// items' paragraphs and tables' cells, row by row, included; not
+    /// those in notes, which [`Document::subtree`] reaches.
     pub fn paragraphs(&self) -> Vec<ObjectId> {
         let mut out = Vec::with_capacity(self.paragraphs);
         let mut stack = vec![self.root];
@@ -883,6 +1033,9 @@ impl Document {
                 runs,
             } => {
                 self.check_range(*paragraph, *offset, 0)?;
+                if runs.iter().any(|r| r.props.contains_key(NOTE)) {
+                    return Err(Error::Mark(*paragraph));
+                }
                 let chars = text.chars().count() as u32;
                 if props::total(runs) != chars {
                     return Err(Error::RunsMismatch {
@@ -908,10 +1061,20 @@ impl Document {
                 offset,
                 len,
             } => {
-                self.check_range(*paragraph, *offset, *len)?;
+                let marks: Vec<(u32, ObjectId)> = self
+                    .check_range(*paragraph, *offset, *len)?
+                    .marks()
+                    .into_iter()
+                    .filter(|&(at, _)| at >= *offset && at - offset < *len)
+                    .collect();
                 if *len == 0 {
                     return Ok(Vec::new());
                 }
+                // The notes whose marks go, each with everything in it.
+                let notes: Vec<(u32, Vec<(ObjectId, Object)>)> = marks
+                    .iter()
+                    .map(|&(at, note)| (at - offset, self.take_subtree(note)))
+                    .collect();
                 let p = self.paragraph_mut(*paragraph)?;
                 let (a, b) = (
                     byte_index(&p.text, *offset),
@@ -920,12 +1083,13 @@ impl Document {
                 let removed: String = p.text.drain(a..b).collect();
                 let removed_runs = props::slice(&p.runs, *offset, *len);
                 p.runs = props::splice(&p.runs, *offset, *len, &[]);
-                Ok(vec![Op::InsertText {
-                    paragraph: *paragraph,
-                    offset: *offset,
-                    text: removed,
-                    runs: removed_runs,
-                }])
+                Ok(reinsert(
+                    *paragraph,
+                    *offset,
+                    &removed,
+                    &removed_runs,
+                    notes,
+                ))
             }
             Op::SplitParagraph {
                 paragraph,
@@ -959,6 +1123,10 @@ impl Document {
                 siblings.insert(at + 1, *new);
                 self.next_id = self.next_id.max(new.0 + 1);
                 self.paragraphs += 1;
+                // The notes whose marks went with the text go with it.
+                for note in self.notes(*new) {
+                    self.set_parent(note, *new);
+                }
                 Ok(vec![Op::JoinParagraphs {
                     paragraph: *paragraph,
                     offset: *offset,
@@ -1001,6 +1169,9 @@ impl Document {
                 self.objects.remove(*next);
                 self.children_mut(parent).remove(at + 1);
                 self.paragraphs -= 1;
+                for (_, note) in q.marks() {
+                    self.set_parent(note, *paragraph);
+                }
                 Ok(vec![Op::SplitParagraph {
                     paragraph: *paragraph,
                     offset: *offset,
@@ -1016,6 +1187,9 @@ impl Document {
                 value,
             } => {
                 let p = self.check_range(*paragraph, *offset, *len)?;
+                if key == NOTE {
+                    return Err(Error::Mark(*paragraph));
+                }
                 let previous = props::values(&p.runs, *offset, *len, key);
                 let p = self.paragraph_mut(*paragraph)?;
                 p.runs = props::set(&p.runs, *offset, *len, key, value);
@@ -1099,6 +1273,200 @@ impl Document {
                 }])
             }
             Op::SetBase { style, base } => self.set_base(*style, *base),
+            Op::InsertNote {
+                paragraph,
+                offset,
+                props,
+                objects,
+            } => self.insert_note(*paragraph, *offset, props, objects),
+            Op::DeleteNote { note } => self.delete_note(*note),
+        }
+    }
+
+    /// Sets the parent of note `note`, which exists, to `paragraph`.
+    fn set_parent(&mut self, note: ObjectId, paragraph: ObjectId) {
+        if let Some(object) = self.objects.get_mut(note) {
+            Arc::make_mut(object).set_parent(paragraph);
+        }
+    }
+
+    /// Takes `id` and everything inside it out of the document: what it
+    /// took, in reading order.
+    fn take_subtree(&mut self, id: ObjectId) -> Vec<(ObjectId, Object)> {
+        let ids = self.subtree(id);
+        let mut out = Vec::with_capacity(ids.len());
+        for id in ids {
+            if let Some(object) = self.objects.remove(id) {
+                if matches!(*object, Object::Paragraph(_)) {
+                    self.paragraphs -= 1;
+                }
+                out.push((id, Arc::unwrap_or_clone(object)));
+            }
+        }
+        out
+    }
+
+    fn insert_note(
+        &mut self,
+        paragraph: ObjectId,
+        offset: u32,
+        props: &Props,
+        objects: &[(ObjectId, Object)],
+    ) -> Result<Vec<Op>, Error> {
+        self.check_range(paragraph, offset, 0)?;
+        if self.note_of(paragraph).is_some() {
+            return Err(Error::NoteInNote(paragraph));
+        }
+        let Some((note, Object::Block(top))) = objects.first() else {
+            return Err(Error::Malformed(paragraph));
+        };
+        if top.kind != Kind::Note || top.parent != paragraph || props.contains_key(NOTE) {
+            return Err(Error::Malformed(*note));
+        }
+        self.check_objects(objects, true)?;
+        self.place_objects(objects);
+        let mut mark = props.clone();
+        mark.insert(NOTE.to_string(), crate::Value::Ref(*note));
+        let p = self.paragraph_mut(paragraph)?;
+        let at = byte_index(&p.text, offset);
+        p.text.insert(at, OBJECT);
+        p.runs = props::splice(&p.runs, offset, 0, &[Run::new(1, mark)]);
+        Ok(vec![Op::DeleteNote { note: *note }])
+    }
+
+    fn delete_note(&mut self, note: ObjectId) -> Result<Vec<Op>, Error> {
+        let (paragraph, offset) = self.mark(note).ok_or(Error::NoSuchBlock(note))?;
+        let p = self.paragraph(paragraph).expect("it holds the mark");
+        let mut props = (*props::slice(&p.runs, offset, 1)[0].props).clone();
+        props.remove(NOTE);
+        let objects = self.take_subtree(note);
+        let p = self.paragraph_mut(paragraph)?;
+        let at = byte_index(&p.text, offset);
+        p.text.remove(at);
+        p.runs = props::splice(&p.runs, offset, 1, &[]);
+        Ok(vec![Op::InsertNote {
+            paragraph,
+            offset,
+            props,
+            objects,
+        }])
+    }
+
+    /// Checks that `objects`, to be inserted, make one block, its first,
+    /// with everything in it: each by a fresh ID, once; each a part of a
+    /// story, but a story; paragraphs whose runs cover their text, and
+    /// whose marks each name a note among them that the paragraph holds;
+    /// each held once, by the container it names, which can hold it, and
+    /// notes by the paragraphs whose marks name them; nothing holding the
+    /// first; and every one of them in it. No note may be in a note, and
+    /// the block goes in one if `in_note`.
+    fn check_objects(&self, objects: &[(ObjectId, Object)], in_note: bool) -> Result<(), Error> {
+        let Some((root, _)) = objects.first() else {
+            return Err(Error::Malformed(ObjectId(0)));
+        };
+        // Fresh IDs, each once, and runs that cover their text.
+        let mut set: BTreeMap<ObjectId, &Object> = BTreeMap::new();
+        for (id, object) in objects {
+            if self.objects.get(*id).is_some() {
+                return Err(Error::IdInUse(*id));
+            }
+            if set.insert(*id, object).is_some()
+                || !object.in_story()
+                || matches!(object, Object::Story(_))
+            {
+                return Err(Error::Malformed(*root));
+            }
+            if let Object::Paragraph(p) = object {
+                let chars = p.text.chars().count() as u32;
+                if props::total(&p.runs) != chars {
+                    return Err(Error::RunsMismatch {
+                        text: chars,
+                        runs: props::total(&p.runs),
+                    });
+                }
+            }
+        }
+        // Each held once, by the container it names, which can hold it,
+        // or by the paragraph whose mark names it; and all of them in the
+        // one block.
+        let mut held = BTreeSet::new();
+        for (id, object) in objects {
+            for c in object.children() {
+                let child = set.get(c).ok_or(Error::Malformed(*root))?;
+                if child.parent() != Some(*id) || !held.insert(*c) {
+                    return Err(Error::Malformed(*root));
+                }
+                if !object.holds(child) {
+                    return Err(Error::WrongKind {
+                        parent: *id,
+                        child: *c,
+                    });
+                }
+            }
+            if let Object::Paragraph(p) = object {
+                let mut chars = p.text.chars();
+                for run in &p.runs {
+                    let first = chars.next();
+                    for _ in 1..run.len {
+                        chars.next();
+                    }
+                    if !run.props.contains_key(NOTE) {
+                        continue;
+                    }
+                    let note = mark_of(&run.props)
+                        .filter(|_| run.len == 1 && first == Some(OBJECT))
+                        .filter(|n| {
+                            matches!(set.get(n), Some(Object::Block(b))
+                                if b.kind == Kind::Note && b.parent == *id)
+                        });
+                    match note {
+                        Some(n) if held.insert(n) => {}
+                        _ => return Err(Error::Mark(*id)),
+                    }
+                }
+            }
+        }
+        // Nothing holds the block itself, so the walk from it ends: any
+        // ring of containers would hold something twice. No note is in a
+        // note on the way.
+        if held.contains(root) {
+            return Err(Error::Malformed(*root));
+        }
+        let mut reached = 0;
+        let mut stack = vec![(*root, in_note)];
+        while let Some((x, in_note)) = stack.pop() {
+            reached += 1;
+            match set[&x] {
+                Object::Paragraph(p) if p.has_marks() => {
+                    if in_note {
+                        return Err(Error::NoteInNote(x));
+                    }
+                    stack.extend(p.marks().into_iter().map(|(_, n)| (n, true)));
+                }
+                Object::Block(b) => {
+                    let inside = in_note || b.kind == Kind::Note;
+                    stack.extend(b.children.iter().map(|&c| (c, inside)));
+                }
+                _ => {}
+            }
+        }
+        if reached != objects.len() {
+            return Err(Error::Malformed(*root));
+        }
+        Ok(())
+    }
+
+    /// Puts `objects`, checked, into the document: no container lists the
+    /// first yet.
+    fn place_objects(&mut self, objects: &[(ObjectId, Object)]) {
+        for (id, object) in objects {
+            let mut object = object.clone();
+            if let Object::Paragraph(p) = &mut object {
+                props::normalize(&mut p.runs);
+                self.paragraphs += 1;
+            }
+            self.objects.insert(*id, Arc::new(object));
+            self.next_id = self.next_id.max(id.0 + 1);
         }
     }
 
@@ -1200,68 +1568,8 @@ impl Document {
         if top.parent() != Some(parent) {
             return Err(Error::Malformed(*root));
         }
-        // Fresh IDs, each once, and runs that cover their text.
-        let mut set: BTreeMap<ObjectId, &Object> = BTreeMap::new();
-        for (id, object) in objects {
-            if self.objects.get(*id).is_some() {
-                return Err(Error::IdInUse(*id));
-            }
-            if set.insert(*id, object).is_some()
-                || !object.in_story()
-                || matches!(object, Object::Story(_))
-            {
-                return Err(Error::Malformed(*root));
-            }
-            if let Object::Paragraph(p) = object {
-                let chars = p.text.chars().count() as u32;
-                if props::total(&p.runs) != chars {
-                    return Err(Error::RunsMismatch {
-                        text: chars,
-                        runs: props::total(&p.runs),
-                    });
-                }
-            }
-        }
-        // Each held once, by the container it names, which can hold it;
-        // and all of them in the one block.
-        let mut held = BTreeSet::new();
-        for (id, object) in objects {
-            for c in object.children() {
-                let child = set.get(c).ok_or(Error::Malformed(*root))?;
-                if child.parent() != Some(*id) || !held.insert(*c) {
-                    return Err(Error::Malformed(*root));
-                }
-                if !object.holds(child) {
-                    return Err(Error::WrongKind {
-                        parent: *id,
-                        child: *c,
-                    });
-                }
-            }
-        }
-        // Nothing holds the block itself, so the walk from it ends: any
-        // ring of containers would hold something twice.
-        if held.contains(root) {
-            return Err(Error::Malformed(*root));
-        }
-        let mut reached = 0;
-        let mut stack = vec![*root];
-        while let Some(x) = stack.pop() {
-            reached += 1;
-            stack.extend(set[&x].children());
-        }
-        if reached != objects.len() {
-            return Err(Error::Malformed(*root));
-        }
-        for (id, object) in objects {
-            let mut object = object.clone();
-            if let Object::Paragraph(p) = &mut object {
-                props::normalize(&mut p.runs);
-                self.paragraphs += 1;
-            }
-            self.objects.insert(*id, Arc::new(object));
-            self.next_id = self.next_id.max(id.0 + 1);
-        }
+        self.check_objects(objects, self.note_of(parent).is_some())?;
+        self.place_objects(objects);
         self.children_mut(parent).insert(at, *root);
         Ok(vec![Op::DeleteBlock { block: *root }])
     }
@@ -1271,6 +1579,9 @@ impl Document {
             .object(block)
             .filter(|o| o.in_story())
             .ok_or(Error::NoSuchBlock(block))?;
+        if self.is_note(block) {
+            return Err(Error::Note(block));
+        }
         let parent = object.parent().ok_or(Error::Root(block))?;
         let ids = self.subtree(block);
         let paragraphs = ids
@@ -1322,6 +1633,9 @@ impl Document {
         if self.contains(block, parent) {
             return Err(Error::Cycle { block, parent });
         }
+        if self.note_of(old_parent) != self.note_of(parent) {
+            return Err(Error::AcrossNote { block, parent });
+        }
         if after == Some(block) {
             return Err(Error::NotAChild {
                 parent,
@@ -1363,6 +1677,46 @@ impl Document {
         }
         Ok(inverses.into_iter().rev().flatten().collect())
     }
+}
+
+/// The operations that put back `text` with `runs`, deleted at `offset` in
+/// `paragraph`, and the notes whose marks were in it, each at its mark's
+/// offset in `text` with everything that was in it: the text between the
+/// marks inserted, and each note with its mark, in order.
+fn reinsert(
+    paragraph: ObjectId,
+    offset: u32,
+    text: &str,
+    runs: &[Run],
+    notes: Vec<(u32, Vec<(ObjectId, Object)>)>,
+) -> Vec<Op> {
+    let piece = |from: u32, to: u32| Op::InsertText {
+        paragraph,
+        offset: offset + from,
+        text: text[byte_index(text, from)..byte_index(text, to)].to_string(),
+        runs: props::slice(runs, from, to - from),
+    };
+    let mut out = Vec::with_capacity(2 * notes.len() + 1);
+    let mut start = 0;
+    for (at, objects) in notes {
+        if at > start {
+            out.push(piece(start, at));
+        }
+        let mut mark = (*props::slice(runs, at, 1)[0].props).clone();
+        mark.remove(NOTE);
+        out.push(Op::InsertNote {
+            paragraph,
+            offset: offset + at,
+            props: mark,
+            objects,
+        });
+        start = at + 1;
+    }
+    let len = props::total(runs);
+    if start < len {
+        out.push(piece(start, len));
+    }
+    out
 }
 
 /// The byte index of the `chars`th character of `text`; its length past the

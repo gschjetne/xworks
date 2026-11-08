@@ -39,6 +39,13 @@
 //!   without it.
 //! - **The same style's property, or its base, set twice:** the later
 //!   one wins.
+//! - **A note's mark** moves, and moves what's after it, as one character
+//!   of text; the note goes with it, named by its ID (M3's W4, review
+//!   dkvf0b3a). So a mark inserted inside a stretch deleted meanwhile
+//!   stays, as text inserted there would; a mark deleted twice, by
+//!   deleting the text it's in and its note, goes once; and a mark
+//!   deleted, either way, takes every change inside its note with it, as
+//!   a deleted block does.
 //!
 //! Two bases that would together make a style based on itself, a base on
 //! a style deleted meanwhile, and a style deleted while another is based
@@ -57,10 +64,11 @@
 //! seldom they don't for blocks.
 
 use crate::Op::{
-    DeleteBlock, DeleteStyle, DeleteText, InsertBlock, InsertStyle, InsertText, JoinParagraphs,
-    MoveBlock, SetBase, SetBlockProp, SetCharProp, SetParaProp, SetStyleProp, SplitParagraph,
+    DeleteBlock, DeleteNote, DeleteStyle, DeleteText, InsertBlock, InsertNote, InsertStyle,
+    InsertText, JoinParagraphs, MoveBlock, SetBase, SetBlockProp, SetCharProp, SetParaProp,
+    SetStyleProp, SplitParagraph,
 };
-use crate::{Document, ObjectId, Op};
+use crate::{Document, Object, ObjectId, Op};
 
 /// `op` rebased over `over`, which was applied first, both made on
 /// `document`: the operations that make `op`'s change now, in order.
@@ -106,12 +114,38 @@ fn converges(document: &Document, a: &Op, b: &Op) -> Option<bool> {
 
 /// `op` moved over `over` by the rules, both made on `base`.
 fn transform(base: &Document, op: &Op, over: &Op, first: bool) -> Vec<Op> {
-    // A deleted block takes every change inside it with it.
-    if let DeleteBlock { block } = over
-        && base.object(*block).is_some()
-        && inside(base, op, *block)
-    {
-        return Vec::new();
+    // A deleted block takes every change inside it with it, and a deleted
+    // note, its mark deleted, every change inside it.
+    for gone in deleted(base, over) {
+        if base.object(gone).is_some() && inside(base, op, gone) {
+            return Vec::new();
+        }
+    }
+    // Otherwise a note's mark moves, and moves what's after it, as one
+    // character of text: the note named by its ID goes where it goes.
+    if let Some(over) = as_text(base, over) {
+        return transform(base, op, &over, first);
+    }
+    match op {
+        InsertNote { props, objects, .. } => {
+            let mark = as_text(base, op).expect("an insertion is text");
+            return transform(base, &mark, over, first)
+                .into_iter()
+                .filter_map(|moved| match moved {
+                    InsertText {
+                        paragraph, offset, ..
+                    } => Some(InsertNote {
+                        paragraph,
+                        offset,
+                        props: props.clone(),
+                        objects: held_by(objects, paragraph),
+                    }),
+                    _ => None,
+                })
+                .collect();
+        }
+        DeleteNote { .. } => return vec![op.clone()],
+        _ => {}
     }
     // And a deleted style every change to it.
     if let DeleteStyle { style } = over
@@ -378,8 +412,65 @@ fn inside(base: &Document, op: &Op, block: ObjectId) -> bool {
         MoveBlock {
             block: m, parent, ..
         } => base.contains(block, *m) || base.contains(block, *parent),
+        InsertNote { paragraph, .. } => base.contains(block, *paragraph),
+        DeleteNote { note } => base.contains(block, *note),
         InsertStyle { .. } | DeleteStyle { .. } | SetStyleProp { .. } | SetBase { .. } => false,
     }
+}
+
+/// What `op` deletes with everything in it, in `base`: a block, a note, or
+/// the notes whose marks are in the text it deletes.
+fn deleted(base: &Document, op: &Op) -> Vec<ObjectId> {
+    match op {
+        DeleteBlock { block } => vec![*block],
+        DeleteNote { note } => vec![*note],
+        DeleteText {
+            paragraph,
+            offset,
+            len,
+        } => base.paragraph(*paragraph).map_or_else(Vec::new, |p| {
+            p.marks()
+                .into_iter()
+                .filter(|&(at, _)| at >= *offset && at - offset < *len)
+                .map(|(_, note)| note)
+                .collect()
+        }),
+        _ => Vec::new(),
+    }
+}
+
+/// A note's operation as what it does to its mark's paragraph's text, in
+/// `base`: inserting or deleting one character. `None` for any other
+/// operation, or a note `base` hasn't.
+fn as_text(base: &Document, op: &Op) -> Option<Op> {
+    match op {
+        InsertNote {
+            paragraph,
+            offset,
+            props,
+            ..
+        } => Some(InsertText {
+            paragraph: *paragraph,
+            offset: *offset,
+            text: crate::OBJECT.to_string(),
+            runs: vec![crate::Run::new(1, props.clone())],
+        }),
+        DeleteNote { note } => base.mark(*note).map(|(paragraph, offset)| DeleteText {
+            paragraph,
+            offset,
+            len: 1,
+        }),
+        _ => None,
+    }
+}
+
+/// A note's `objects`, the note first, held by `paragraph`.
+fn held_by(objects: &[(ObjectId, Object)], paragraph: ObjectId) -> Vec<(ObjectId, Object)> {
+    let mut out = objects.to_vec();
+    if let Some((_, Object::Block(note))) = out.first_mut() {
+        note.parent = paragraph;
+    }
+    out
 }
 
 /// Moves `after`, a place in container `parent`, over `over`.

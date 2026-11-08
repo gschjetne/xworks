@@ -2351,6 +2351,12 @@ impl Editor {
                 .and_then(|p| at(p, 0))
                 .or_else(|| self.after(&ops[..ops.len() - 1])),
             Op::DeleteBlock { .. } => self.after(&ops[..ops.len() - 1]),
+            // After a note's mark put in; where one was taken out, wherever
+            // the operations before say.
+            Op::InsertNote {
+                paragraph, offset, ..
+            } => at(*paragraph, offset + 1),
+            Op::DeleteNote { .. } => self.after(&ops[..ops.len() - 1]),
             // Styles move no text: the caret goes where the operations
             // before say.
             Op::InsertStyle { .. }

@@ -1344,8 +1344,9 @@ pub fn tagged(paragraphs: &[ParagraphLayout]) -> (Structure, Sources) {
                 Kind::Quote => push(&mut structure, Role::Quote, parent),
                 Kind::Table => push(&mut structure, Role::Table, parent),
                 Kind::Row => push(&mut structure, Role::Row, parent),
-                // A rule holds nothing, so is around nothing.
-                Kind::Rule => continue,
+                // A rule holds nothing, so is around nothing; a note's
+                // blocks are the note's own (W4's Part 2 tags them).
+                Kind::Rule | Kind::Note => continue,
             };
             open.push((a.id, into));
         }
