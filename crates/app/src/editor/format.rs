@@ -499,9 +499,11 @@ impl Editor {
     /// place in it, and its indents and tab stops; numbered from the
     /// column's start or the page's, as the person chose.
     pub(super) fn ruler_model(&self) -> Ruler {
-        let style = self.page_style();
-        let (x, _) = self.page_origin(0);
-        let start = x + style.left;
+        // The page the caret is on, its own width and margins.
+        let n = self.caret_page();
+        let style = self.page_at(n);
+        let (x, _) = self.page_origin(n);
+        let start = x + self.body_of(n).0;
         let k = self.index_of(self.focus.paragraph);
         let laid = &self.laid.paragraphs[k];
         let paragraph = self.paragraph(self.focus.paragraph);
@@ -767,7 +769,7 @@ impl Editor {
 
         // The page: the document's page style, its size and margins
         // (project owner, 2026-10-24, review 30dmn1js).
-        let page = &self.sheet.page;
+        let page = &self.sheet.page();
         let sizes = super::styling::PAGE_SIZES;
         let page_writable = writable && self.document.sheet().is_some();
         let size = sizes.iter().position(|(_, w, h)| {

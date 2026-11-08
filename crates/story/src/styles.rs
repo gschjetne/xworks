@@ -67,11 +67,18 @@ fn part_for(key: &str) -> Option<(StyleKind, &'static str)> {
     }
 }
 
+/// Whether `key`'s value names a style rather than a part: a page style,
+/// which is the value itself.
+fn names_style(key: &str) -> bool {
+    matches!(key, keys::NEXT_PAGE | keys::PAGE_BREAK_STYLE)
+}
+
 /// `value`, of `key`, with a part it names taken for its own value: the
 /// value, and the part. `None` where it names what isn't a part of the
-/// key's kind, as if unset.
+/// key's kind, as if unset. A value that names a style is itself.
 fn deref(document: &Document, key: &str, value: &Value) -> Option<(Value, Option<ObjectId>)> {
     match value {
+        Value::Ref(_) if names_style(key) => Some((value.clone(), None)),
         Value::Ref(id) => {
             let (kind, inner) = part_for(key)?;
             let part = document.style(*id).filter(|s| s.kind == kind)?;
@@ -191,6 +198,18 @@ pub fn valid(key: &str) -> fn(&Value) -> bool {
     fn any(_: &Value) -> bool {
         true
     }
+    fn reference(v: &Value) -> bool {
+        matches!(v, Value::Ref(_))
+    }
+    fn page_break(v: &Value) -> bool {
+        matches!(v, Value::Text(t) if Side::of(t).is_some() || t == "none")
+    }
+    fn page_number(v: &Value) -> bool {
+        matches!(v, Value::Int(n) if (0..=MOST_PAGE_NUMBER).contains(n))
+    }
+    fn page_numbers(v: &Value) -> bool {
+        matches!(v, Value::Text(t) if Numbering::of(t).is_some_and(|n| n != Numbering::Bullet))
+    }
     match key {
         keys::FONT => text,
         keys::SIZE => size,
@@ -201,7 +220,12 @@ pub fn valid(key: &str) -> fn(&Value) -> bool {
         | keys::KEEP_WITH_NEXT
         | keys::HYPHENATE
         | keys::CODE
-        | keys::NUMBERED => flag,
+        | keys::NUMBERED
+        | keys::MIRRORED => flag,
+        keys::NEXT_PAGE | keys::PAGE_BREAK_STYLE => reference,
+        keys::PAGE_BREAK => page_break,
+        keys::PAGE_BREAK_NUMBER => page_number,
+        keys::PAGE_NUMBERS => page_numbers,
         keys::COLOR
         | keys::QUOTE_COLOR
         | keys::CODE_TINT
@@ -415,6 +439,12 @@ pub struct ParagraphStyle {
     pub code: bool,
     /// Whether it's numbered, as headings are in a technical document.
     pub numbered: bool,
+    /// Whether its paragraphs start a page, and which; none if they don't.
+    pub page_break: Option<Side>,
+    /// The page style the page they start takes, if it names one.
+    pub page_break_style: Option<ObjectId>,
+    /// The number that page takes, if the numbers restart.
+    pub page_break_number: Option<i64>,
 }
 
 /// A character style resolved: what it and the styles it's based on set.
@@ -699,9 +729,13 @@ pub struct Part {
     pub value: String,
 }
 
-/// A page's size and margins, in layout units.
+/// A page style resolved: its pages' size and margins, in layout units,
+/// whether left-hand pages mirror them, how its pages are numbered, and
+/// the style that follows it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct PageStyle {
+    /// Its ID; none for one that isn't a document's.
+    pub id: Option<ObjectId>,
     /// Its width.
     pub width: i64,
     /// Its height.
@@ -710,13 +744,41 @@ pub struct PageStyle {
     pub top: i64,
     /// The margin at the bottom.
     pub bottom: i64,
-    /// The margin at the left.
+    /// The margin at the left: on a left-hand page whose margins are
+    /// mirrored, at the right.
     pub left: i64,
-    /// The margin at the right.
+    /// The margin at the right: on a left-hand page whose margins are
+    /// mirrored, at the left.
     pub right: i64,
+    /// Whether left-hand pages mirror its margins: then its left margin is
+    /// the inside one, at the binding, and its right the outside one.
+    pub mirrored: bool,
+    /// How its pages are numbered: in figures, letters or Roman numerals.
+    pub numbers: Numbering,
+    /// The style the page after one of its pages takes, unless a break
+    /// says another: by its place in [`StyleSheet::pages`].
+    pub next: usize,
 }
 
 impl PageStyle {
+    /// A page style of its own, of this size and these margins: of no
+    /// document, not mirrored, numbered in figures and followed by itself,
+    /// the first of the sheet's pages.
+    pub fn new(width: i64, height: i64, top: i64, bottom: i64, left: i64, right: i64) -> PageStyle {
+        PageStyle {
+            id: None,
+            width,
+            height,
+            top,
+            bottom,
+            left,
+            right,
+            mirrored: false,
+            numbers: Numbering::Decimal,
+            next: 0,
+        }
+    }
+
     /// The width of the text between the margins.
     pub fn body_width(&self) -> i64 {
         self.width - self.left - self.right
@@ -726,6 +788,78 @@ impl PageStyle {
     pub fn body_height(&self) -> i64 {
         self.height - self.top - self.bottom
     }
+
+    /// The margin at the left of a page numbered `number`, which is a
+    /// right-hand page if it's odd: its own left one, or its right one on
+    /// a left-hand page where it mirrors them.
+    pub fn left_of(&self, number: i64) -> i64 {
+        if self.mirrored && !right_hand(number) {
+            self.right
+        } else {
+            self.left
+        }
+    }
+
+    /// `number` as its pages are numbered: "12", "xii", "l".
+    pub fn number(&self, number: i64) -> String {
+        self.numbers.number(number)
+    }
+}
+
+/// Whether a page numbered `number` is a right-hand page: sides go by
+/// number, odd on the right (project owner, 2026-10-31, review 65vs1375).
+pub fn right_hand(number: i64) -> bool {
+    number.rem_euclid(2) == 1
+}
+
+/// Which page a paragraph starts, as its break says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Side {
+    /// The next page, whichever side it's on.
+    Next,
+    /// The next right-hand page, odd-numbered.
+    Right,
+    /// The next left-hand page, even-numbered.
+    Left,
+}
+
+impl Side {
+    /// The side [`keys::PAGE_BREAK`] names: "page", "right" or "left";
+    /// none for "none" or anything else.
+    pub fn of(code: &str) -> Option<Side> {
+        match code {
+            "page" => Some(Side::Next),
+            "right" => Some(Side::Right),
+            "left" => Some(Side::Left),
+            _ => None,
+        }
+    }
+
+    /// Its name as [`keys::PAGE_BREAK`] holds it.
+    pub fn code(self) -> &'static str {
+        match self {
+            Side::Next => "page",
+            Side::Right => "right",
+            Side::Left => "left",
+        }
+    }
+}
+
+/// The most a page break may restart the numbers at.
+pub const MOST_PAGE_NUMBER: i64 = 9999;
+
+/// A page break before a paragraph, resolved: the page it starts, its
+/// page style, and its number.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct PageBreak {
+    /// Which page it starts: the next, or the next on a side.
+    pub side: Side,
+    /// The page style that page takes, by its place in
+    /// [`StyleSheet::pages`]; none, the one the page before names to
+    /// follow it.
+    pub style: Option<usize>,
+    /// The number that page takes; none continues the numbers.
+    pub number: Option<i64>,
 }
 
 /// How blocks other than paragraphs look, resolved: the stylesheet's, in
@@ -792,8 +926,11 @@ pub struct StyleSheet {
     pub parts: Vec<Part>,
     /// The defaults, as a style of their own.
     pub defaults: ParagraphStyle,
-    /// The page style.
-    pub page: PageStyle,
+    /// The page styles, in the sheet's order, each followed by the one its
+    /// [`PageStyle::next`] gives: a document starts in the first. There's
+    /// always one: a sheet without one whole takes the program's, or A4
+    /// without margins.
+    pub pages: Vec<PageStyle>,
     /// The document's tab stops.
     pub tabs: DocumentTabs,
     /// How lists, quotes, code and tables look.
@@ -842,7 +979,7 @@ impl StyleSheet {
         let mut character = Vec::new();
         let mut lists = Vec::new();
         let mut parts = Vec::new();
-        let mut page = None;
+        let mut pages = Vec::new();
         for &id in document.styles() {
             let Some(style) = document.style(id) else {
                 continue;
@@ -860,11 +997,7 @@ impl StyleSheet {
                     values: CharValues::of_style(document, id),
                 }),
                 StyleKind::List => lists.push(list_style(id, name, role, &style.props)),
-                StyleKind::Page => {
-                    if page.is_none() {
-                        page = page_style(document, id);
-                    }
-                }
+                StyleKind::Page => pages.extend(page_style(document, id)),
                 StyleKind::Face | StyleKind::Colour | StyleKind::Tabs => {
                     let inner = match style.kind {
                         StyleKind::Face => keys::FAMILY,
@@ -939,14 +1072,30 @@ impl StyleSheet {
         };
         let bullets = list_of("bullets", false);
         let numbers = list_of("numbers", true);
-        let page = page.or(fallback.map(|f| f.page)).unwrap_or(PageStyle {
-            width: 210 * MILLIMETRE,
-            height: 297 * MILLIMETRE,
-            top: 0,
-            bottom: 0,
-            left: 0,
-            right: 0,
-        });
+        // Each page style followed by the one it names, or by itself.
+        let at = |id: ObjectId| pages.iter().position(|p: &PageStyle| p.id == Some(id));
+        let nexts: Vec<usize> = pages
+            .iter()
+            .enumerate()
+            .map(|(k, p)| {
+                let named = p.id.and_then(|id| document.style(id)).and_then(|s| {
+                    match s.props.get(keys::NEXT_PAGE) {
+                        Some(Value::Ref(next)) => at(*next),
+                        _ => None,
+                    }
+                });
+                named.unwrap_or(k)
+            })
+            .collect();
+        for (p, next) in pages.iter_mut().zip(nexts) {
+            p.next = next;
+        }
+        if pages.is_empty() {
+            pages = match fallback {
+                Some(f) => f.pages.clone(),
+                None => vec![a4()],
+            };
+        }
         let sheet_props = document.stylesheet().map(|s| &s.props);
         let get = |key: &str| find(document, None, key, true, &valid(key)).map(|(v, _)| v);
         let int = |key: &str, or: i64| match get(key) {
@@ -1007,7 +1156,7 @@ impl StyleSheet {
             lists,
             parts,
             defaults,
-            page,
+            pages,
             tabs,
             blocks,
             origin,
@@ -1018,6 +1167,33 @@ impl StyleSheet {
             bullets,
             numbers,
         }
+    }
+
+    /// The page style a document starts in: the first.
+    pub fn page(&self) -> PageStyle {
+        self.pages.first().copied().unwrap_or_else(a4)
+    }
+
+    /// Page style `id`'s place in [`StyleSheet::pages`], if it's there.
+    pub fn page_index(&self, id: ObjectId) -> Option<usize> {
+        self.pages.iter().position(|p| p.id == Some(id))
+    }
+
+    /// The page style its chain settles in from the first, as a first
+    /// page is followed by body pages, which follow themselves: the one
+    /// most of a document's pages take, whose width its paragraphs are
+    /// laid out to first. Pages of another width set again those that
+    /// fall on them.
+    pub fn settled_page(&self) -> PageStyle {
+        let mut seen = vec![false; self.pages.len()];
+        let mut at = 0;
+        while let Some(page) = self.pages.get(at) {
+            if std::mem::replace(&mut seen[at], true) {
+                return *page;
+            }
+            at = page.next;
+        }
+        self.page()
     }
 
     /// The paragraph style paragraphs that name none take: the one with
@@ -1224,6 +1400,19 @@ fn paragraph_style(
         },
         code: flag(keys::CODE, fb.is_some_and(|f| f.code)),
         numbered: flag(keys::NUMBERED, fb.is_some_and(|f| f.numbered)),
+        page_break: match get(keys::PAGE_BREAK) {
+            Some(Value::Text(t)) => Side::of(&t),
+            _ => fb.and_then(|f| f.page_break),
+        },
+        // A page style is the document's own, never the program's.
+        page_break_style: match get(keys::PAGE_BREAK_STYLE) {
+            Some(Value::Ref(page)) => Some(page),
+            _ => None,
+        },
+        page_break_number: match get(keys::PAGE_BREAK_NUMBER) {
+            Some(Value::Int(n)) => (n > 0).then_some(n),
+            _ => fb.and_then(|f| f.page_break_number),
+        },
     }
 }
 
@@ -1298,20 +1487,35 @@ pub(crate) fn levels_own(props: &Props) -> Vec<LevelOwn> {
         .collect()
 }
 
-/// Page style `id`'s size and margins, if it gives them all, and they
-/// leave room on the page.
-fn page_style(document: &Document, id: ObjectId) -> Option<PageStyle> {
-    let get = |key: &str| match find(document, Some(id), key, false, &valid(key)) {
-        Some((Value::Int(n), _)) => Some(n),
+/// A4, without margins: the page of a document whose sheet has none, nor
+/// a program's to fall back on.
+fn a4() -> PageStyle {
+    PageStyle::new(210 * MILLIMETRE, 297 * MILLIMETRE, 0, 0, 0, 0)
+}
+
+/// Page style `id` resolved along its chain, if it gives its size and
+/// margins whole, and they leave room on the page; followed by itself
+/// until [`StyleSheet`] says otherwise.
+pub(crate) fn page_style(document: &Document, id: ObjectId) -> Option<PageStyle> {
+    let found = |key: &str| find(document, Some(id), key, false, &valid(key)).map(|(v, _)| v);
+    let get = |key: &str| match found(key) {
+        Some(Value::Int(n)) => Some(n),
         _ => None,
     };
     let page = PageStyle {
+        id: Some(id),
         width: get(keys::PAGE_WIDTH)?,
         height: get(keys::PAGE_HEIGHT)?,
         top: get(keys::MARGIN_TOP)?,
         bottom: get(keys::MARGIN_BOTTOM)?,
         left: get(keys::MARGIN_LEFT)?,
         right: get(keys::MARGIN_RIGHT)?,
+        mirrored: matches!(found(keys::MIRRORED), Some(Value::Bool(true))),
+        numbers: match found(keys::PAGE_NUMBERS) {
+            Some(Value::Text(t)) => Numbering::of(&t).unwrap_or(Numbering::Decimal),
+            _ => Numbering::Decimal,
+        },
+        next: 0,
     };
     (page.body_width() >= MILLIMETRE && page.body_height() >= MILLIMETRE).then_some(page)
 }

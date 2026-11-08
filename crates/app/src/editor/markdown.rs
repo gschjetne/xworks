@@ -246,7 +246,7 @@ impl Editor {
                     .map(|(link, p)| {
                         (
                             link.clone(),
-                            placed_size(&res.program.page, p.width, p.height),
+                            placed_size(&res.program.settled_page(), p.width, p.height),
                         )
                     })
                     .collect();
@@ -589,7 +589,7 @@ impl Editor {
             .map(|(link, p)| {
                 (
                     link.clone(),
-                    placed_size(&self.res.program.page, p.width, p.height),
+                    placed_size(&self.res.program.settled_page(), p.width, p.height),
                 )
             })
             .collect();

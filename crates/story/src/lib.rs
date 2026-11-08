@@ -124,7 +124,8 @@ pub use merge::{Change, changes, merge, merge_used};
 pub use sheet::{SheetError, SheetSpec};
 pub use styles::{
     Blocks, CharValues, CharacterStyle, DocumentTabs, Level, LevelOwn, ListLevel, ListStyle,
-    Numbering, PageStyle, ParagraphStyle, Part, Rgb, Source, StyleSheet,
+    Numbering, PageBreak, PageStyle, ParagraphStyle, Part, Rgb, Side, Source, StyleSheet,
+    right_hand,
 };
 pub use update::{Update, update};
 
@@ -219,6 +220,34 @@ pub mod keys {
     pub const MARGIN_LEFT: &str = "margin-left";
     /// A page style's margin at the right (a number).
     pub const MARGIN_RIGHT: &str = "margin-right";
+    /// The page style that follows a page style: the next page's, as a
+    /// first page is followed by body pages (a reference to a page style);
+    /// unset, itself. A page style's own, not taken from the style it's
+    /// based on.
+    pub const NEXT_PAGE: &str = "next-page";
+    /// How a page style's pages are numbered (text): "1", "i", "I", "a"
+    /// or "A"; "1" where nothing says.
+    pub const PAGE_NUMBERS: &str = "page-numbers";
+    /// Whether a page style's margins are mirrored on left-hand pages, the
+    /// even-numbered (on or off): its left margin is then the inside one,
+    /// at the binding, and its right the outside one.
+    pub const MIRRORED: &str = "mirrored";
+    /// Whether a paragraph starts a page (text): "page" for the next one,
+    /// "right" or "left" for the next on that side, a blank page put in
+    /// where it would fall on the other; "none" not. Set on a paragraph or
+    /// in its style; where nothing sets it, none, as sheets from before
+    /// breaks have nothing to say.
+    pub const PAGE_BREAK: &str = "page-break";
+    /// The page style the page a break starts takes (a reference to a page
+    /// style); unset, the one the page before names to follow it.
+    pub const PAGE_BREAK_STYLE: &str = "page-break-style";
+    /// The number the page a break starts takes, 1 to 9 999 (a number); 0,
+    /// or unset, continues the numbers.
+    pub const PAGE_BREAK_NUMBER: &str = "page-break-number";
+    /// The keys of a paragraph's page break: structure, not looks, as its
+    /// language is, so Clear Formatting and a style applied leave a
+    /// paragraph's own, and Enter doesn't copy them to the new paragraph.
+    pub const PAGE_BREAKS: [&str; 3] = [PAGE_BREAK, PAGE_BREAK_STYLE, PAGE_BREAK_NUMBER];
     /// The stylesheet a document's was copied from (text).
     pub const ORIGIN: &str = "origin";
     /// That stylesheet's version (a number).
@@ -454,6 +483,39 @@ pub fn spacing(paragraph: &Paragraph, sheet: &StyleSheet) -> (i64, i64) {
     )
 }
 
+/// The page `paragraph` starts, if it starts one: its own break, where it
+/// sets one, over its style's, key by key, each value of the wrong kind
+/// or past its limits taken as unset; its page style found among the
+/// sheet's pages. "none" of its own says it starts none, whatever its
+/// style says.
+pub fn page_break(paragraph: &Paragraph, sheet: &StyleSheet) -> Option<PageBreak> {
+    let style = sheet.style_of(paragraph);
+    let own = |key: &str| paragraph.props.get(key).filter(|v| styles::valid(key)(v));
+    let side = match own(keys::PAGE_BREAK) {
+        Some(Value::Text(t)) => Side::of(t),
+        _ => style.page_break,
+    }?;
+    let named = match own(keys::PAGE_BREAK_STYLE) {
+        Some(Value::Ref(id)) => Some(*id),
+        _ => style.page_break_style,
+    };
+    let number = match own(keys::PAGE_BREAK_NUMBER) {
+        Some(Value::Int(n)) => (*n > 0).then_some(*n),
+        _ => style.page_break_number,
+    };
+    Some(PageBreak {
+        side,
+        style: named.and_then(|id| sheet.page_index(id)),
+        number,
+    })
+}
+
+/// Whether `paragraph` sets a page break of its own: a page it starts,
+/// not "none", whatever its style says.
+pub fn own_page_break(paragraph: &Paragraph) -> bool {
+    matches!(paragraph.props.get(keys::PAGE_BREAK), Some(Value::Text(t)) if Side::of(t).is_some())
+}
+
 /// The tab stops `paragraph`'s tabs go to, measured from its place's
 /// start edge: its own, where it sets them (stops, or a layout of them
 /// the sheet has), or its style's and the document's; then the document's
@@ -673,12 +735,28 @@ pub struct ParagraphLayout {
     /// Whether it's a figure: its text is one picture and nothing else,
     /// as Markdown's `![alt](src)` alone in a paragraph is.
     pub figure: bool,
+    /// The page it starts, if it starts one; never for a table's cell.
+    pub page_break: Option<PageBreak>,
 }
 
 impl ParagraphLayout {
     /// Where its text's lines start, across from the body's start edge.
     pub fn x(&self) -> i64 {
         self.place.indent + self.inset + self.margin
+    }
+
+    /// Its lines from line `at` on replaced by `rest`'s: the same
+    /// paragraph set again from where line `at` starts, at another width,
+    /// as a page of that width does where the paragraph crosses onto it
+    /// ([`lay_out_from`]). Its lines then cover its text and stack as
+    /// before, each drawn from its own left edge across from the body's.
+    ///
+    /// # Panics
+    ///
+    /// If `rest` isn't the same paragraph's text set from that line.
+    pub fn splice(&mut self, at: usize, rest: ParagraphLayout) {
+        let dx = rest.x() - self.x();
+        self.layout.splice(at, rest.layout, dx);
     }
 }
 
@@ -934,6 +1012,29 @@ pub fn lay_out_at(
     fonts: &Fonts,
     hyphenation: &Hyphenation,
 ) -> ParagraphLayout {
+    lay_out_from(document, id, place, sheet, fonts, hyphenation, 0)
+}
+
+/// Paragraph `id` of `document` laid out at `place` as [`lay_out_at`]
+/// lays it out, but its lines from byte `from` of its text on, the start
+/// of a line it was laid out with elsewhere: as a page of another width
+/// sets a paragraph again where it crosses onto it, from that page's
+/// first line (project owner, 2026-11-01, review dkvf0b3a). Those lines
+/// have no first line's indent; [`ParagraphLayout::splice`] puts them
+/// after the lines before.
+///
+/// # Panics
+///
+/// If `id` isn't a paragraph of the document.
+pub fn lay_out_from(
+    document: &Document,
+    id: ObjectId,
+    place: &Place,
+    sheet: &StyleSheet,
+    fonts: &Fonts,
+    hyphenation: &Hyphenation,
+    from: usize,
+) -> ParagraphLayout {
     let paragraph = document.paragraph(id).expect("a paragraph of the document");
     let style = sheet.style_of(paragraph);
     let (spans, looks) = styled(paragraph, sheet, Some(place));
@@ -970,7 +1071,7 @@ pub fn lay_out_at(
             line_height: line_height(paragraph, sheet),
             indent: indents.first.clamp(-width, width),
             objects: &objects,
-            from: 0,
+            from,
         },
     );
     let margin = if layout.direction() == text::Direction::Rtl {
@@ -1036,6 +1137,11 @@ pub fn lay_out_at(
         inline_code,
         pictures,
         figure,
+        page_break: place
+            .cell
+            .is_none()
+            .then(|| page_break(paragraph, sheet))
+            .flatten(),
     }
 }
 

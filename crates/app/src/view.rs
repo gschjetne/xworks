@@ -13,13 +13,15 @@ pub(crate) fn draw(editor: &Editor, look: &Look) -> Page {
     let res = editor.resources();
     let parts = editor.view_parts();
     let fonts = res.fonts();
-    let style = editor.page_style();
     let mut out = Page::new(parts.width, parts.height);
     out.fill_background(look.desk);
 
-    // The pages in view, and their text; or the draft's, on the desk.
+    // The pages in view, each its own size, and their text; or the
+    // draft's, on the desk.
     let (view_top, view_bottom) = (parts.top, parts.top + parts.view_height);
     for n in 0..parts.pages {
+        let style = editor.page_at(n);
+        let (left, top) = editor.body_of(n);
         let (x, y) = editor.origin_of_page(n);
         let height = if parts.draft {
             editor.draft_bottom()
@@ -49,9 +51,9 @@ pub(crate) fn draw(editor: &Editor, look: &Look) -> Page {
             });
         }
         // A draft is one long column: only its pieces in view are drawn.
-        let mut pieces = &parts.pieces[n][..];
+        let mut pieces = &parts.pieces[n].pieces[..];
         if parts.draft {
-            let body = y + style.top;
+            let body = y + top;
             let bottom = |p: &canvas::Piece| {
                 body + p.y
                     + parts.blocks[p.block].lines[p.lines.clone()]
@@ -71,7 +73,7 @@ pub(crate) fn draw(editor: &Editor, look: &Look) -> Page {
                 pictures: parts.pictures,
             },
             pieces,
-            Point::new(x + style.left, y + style.top),
+            Point::new(x + left, y + top),
             fonts,
             None,
         );
@@ -81,6 +83,31 @@ pub(crate) fn draw(editor: &Editor, look: &Look) -> Page {
                     .into_iter()
                     .map(|item| on_desk(item, editor.sheet(), look)),
             );
+            // Where a page starts, a thin line across the column, saying
+            // what kind of page and how it's numbered.
+            for piece in pieces {
+                let unit = &parts.units[piece.block];
+                let Some(p) = parts
+                    .paragraphs
+                    .get(unit.start)
+                    .filter(|_| !unit.is_empty())
+                else {
+                    continue;
+                };
+                let (Some(page_break), 0) = (p.page_break, piece.lines.start) else {
+                    continue;
+                };
+                // Its space above was dropped at the column's top.
+                let above = if piece.y == 0 { 0 } else { p.space_before };
+                let at = y + top + piece.y - above - editor.draft_room() / 2;
+                break_line(
+                    editor,
+                    &mut out,
+                    (x, at, editor.page_at(n).width),
+                    &editor.break_label(&page_break),
+                    look,
+                );
+            }
         } else {
             out.items.extend(painted);
         }
@@ -153,6 +180,59 @@ pub(crate) fn draw(editor: &Editor, look: &Look) -> Page {
         });
     }
     out
+}
+
+/// The line a draft draws where a paragraph starts a page: a hairline in
+/// the look's line colour across the column `(x, y, width)`, broken in
+/// its middle by `label` in small type in the look's ink, centred on it.
+fn break_line(
+    editor: &Editor,
+    out: &mut Page,
+    (x, y, width): (i64, i64, i64),
+    label: &str,
+    look: &Look,
+) {
+    let res = editor.resources();
+    let style = text::Style {
+        family: res.sizes.family.clone(),
+        size: 11 * PIXEL,
+        weight: 400,
+        italic: false,
+        language: text::Language::und(),
+        ligatures: text::Ligatures::default(),
+    };
+    let layout = text::layout(
+        res.fonts(),
+        &text::Paragraph {
+            text: label,
+            spans: &[text::Span {
+                len: label.len(),
+                style,
+            }],
+            direction: None,
+            align: text::Align::Start,
+            width: i64::MAX / 4,
+        },
+    );
+    let (wide, tall) = (layout.lines.first().map_or(0, |l| l.width), layout.height);
+    let gap = 8 * PIXEL;
+    let start = x + (width - wide) / 2;
+    // On a whole pixel, so it's sharp.
+    let line = (y + PIXEL / 2).div_euclid(PIXEL) * PIXEL;
+    for (from, to) in [(x, start - gap), (start + wide + gap, x + width)] {
+        if to > from {
+            out.items.push(Item::Fill {
+                path: Path::rect(from, line, to - from, PIXEL),
+                color: look.line,
+            });
+        }
+    }
+    out.items.extend(layout.paint(
+        res.fonts(),
+        Point::new(start, line - tall / 2),
+        None,
+        |_| look.ink,
+    ));
 }
 
 /// `item` as the draft shows it on the desk: text in the look's ink, and

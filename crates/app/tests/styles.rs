@@ -336,7 +336,7 @@ fn the_page_is_the_documents_own_and_kept() {
         "page-margin",
         vec![Arg::Text("left".to_string()), Arg::Int(30 * MILLIMETRE)],
     );
-    let page = editor.sheet().page;
+    let page = editor.sheet().page();
     assert_eq!(
         (page.width, page.height, page.left),
         (148 * MILLIMETRE, 210 * MILLIMETRE, 30 * MILLIMETRE)
@@ -348,11 +348,11 @@ fn the_page_is_the_documents_own_and_kept() {
         "page-margin",
         vec![Arg::Text("right".to_string()), Arg::Int(120 * MILLIMETRE)],
     );
-    assert_eq!(editor.sheet().page.right, 25 * MILLIMETRE);
+    assert_eq!(editor.sheet().page().right, 25 * MILLIMETRE);
     let path = editor.path().to_path_buf();
     drop(editor);
     let reopened = Editor::open(resources().clone().into(), &path).expect("it opens");
-    assert_eq!(reopened.sheet().page.width, 148 * MILLIMETRE);
+    assert_eq!(reopened.sheet().page().width, 148 * MILLIMETRE);
 }
 
 /// The version of stylesheet `name` that comes with xWorks.

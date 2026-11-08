@@ -523,7 +523,7 @@ fn report(
             .collect();
         let document = story::document(&res.stylesheets[0], &all);
         let sheet = &res.program;
-        let laid = canvas::automatic(&document, sheet, &sheet.page, res.fonts());
+        let laid = canvas::automatic(&document, sheet, res.fonts());
         (all, document, laid.pages.len())
     };
     // Twenty copies say how many pages a copy fills.

@@ -121,7 +121,7 @@ fn every_stylesheet_reads_and_has_what_documents_need() {
             "{name}"
         );
         assert_eq!(sheet.origin, Some((spec.name.clone(), spec.version)));
-        assert!(sheet.page.body_width() > 0 && sheet.page.body_height() > 0);
+        assert!(sheet.page().body_width() > 0 && sheet.page().body_height() > 0);
     }
 }
 
@@ -240,7 +240,7 @@ fn neutral_is_m2s_look() {
         ("JetBrains Mono", 19 * POINT / 2, text::Ligatures::NONE)
     );
     assert_eq!(
-        (sheet.page.width, sheet.page.height, sheet.page.left),
+        (sheet.page().width, sheet.page().height, sheet.page().left),
         (210 * MILLIMETRE, 297 * MILLIMETRE, 25 * MILLIMETRE)
     );
     assert_eq!(sheet.tabs.interval, 25 * MILLIMETRE / 2);

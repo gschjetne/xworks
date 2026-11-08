@@ -100,9 +100,9 @@ impl Part for Editor {
 
     fn pointer(&self, x: i64, y: i64) -> Pointer {
         // The text beam over the text's column, on a page or the desk.
-        let style = self.page_style();
         let doc_y = y + self.scroll;
         let over = (0..self.laid.pages.len()).any(|n| {
+            let style = self.page_at(n);
             let (px, py) = self.page_origin(n);
             let height = match self.view {
                 View::Pages => style.height,

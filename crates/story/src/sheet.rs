@@ -43,8 +43,13 @@ pub struct SheetSpec {
     /// How its lists are marked and indented, by name.
     #[serde(default)]
     pub lists: Vec<ListSpec>,
-    /// Its page style.
-    pub page: PageSpec,
+    /// Its page style, in a file from before page styles chained, which
+    /// held one: its role is "page". A file gives this or `pages`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page: Option<PageSpec>,
+    /// Its page styles, in order: a document starts in the first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pages: Vec<PageSpec>,
     /// The values every chain of styles ends in. A face or a family, a
     /// size and a colour must be among them; what else isn't is off, none
     /// or nothing.
@@ -155,29 +160,108 @@ pub struct LevelSpec {
     pub gap: Option<Length>,
 }
 
-/// A page style: a page's size and margins.
-#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+/// A page style: its pages' size and margins, whether left-hand pages
+/// mirror them, how they're numbered, and the page style that follows
+/// it. It sets only what differs from the page style it's based on; along
+/// that chain, it gives its size and margins whole.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct PageSpec {
     /// Its name.
     #[serde(default = "page_name")]
     pub name: String,
+    /// What it's for, by which another sheet's matches it: "page" for the
+    /// pages most of a document is on, "first-page", "chapter-opening".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<String>,
+    /// The page style it's based on, by name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub based_on: Option<String>,
+    /// The page style the page after one of its pages takes, by name;
+    /// itself if it's left out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next: Option<String>,
+    /// How its pages are numbered: "1", "i", "I", "a" or "A".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub numbers: Option<String>,
+    /// Whether left-hand pages mirror its margins, its left the inside.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mirrored: Option<bool>,
     /// Its width.
-    pub width: Length,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub width: Option<Length>,
     /// Its height.
-    pub height: Length,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub height: Option<Length>,
     /// The margin at the top.
-    pub top: Length,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub top: Option<Length>,
     /// The margin at the bottom.
-    pub bottom: Length,
-    /// The margin at the left.
-    pub left: Length,
-    /// The margin at the right.
-    pub right: Length,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bottom: Option<Length>,
+    /// The margin at the left: the inside where it's mirrored.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub left: Option<Length>,
+    /// The margin at the right: the outside where it's mirrored.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub right: Option<Length>,
 }
 
 fn page_name() -> String {
     "Page".to_string()
+}
+
+impl PageSpec {
+    /// Its size and margins as keys and lengths, those it sets.
+    fn lengths(&self) -> [(&'static str, Option<Length>); 6] {
+        [
+            (keys::PAGE_WIDTH, self.width),
+            (keys::PAGE_HEIGHT, self.height),
+            (keys::MARGIN_TOP, self.top),
+            (keys::MARGIN_BOTTOM, self.bottom),
+            (keys::MARGIN_LEFT, self.left),
+            (keys::MARGIN_RIGHT, self.right),
+        ]
+    }
+}
+
+/// Whether a paragraph style's paragraphs start a page, as a file gives
+/// it: the next page, the next on a side, or, over a style it's based
+/// on, none.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+pub enum PageBreakSpec {
+    /// The next page.
+    Page,
+    /// The next right-hand page.
+    Right,
+    /// The next left-hand page.
+    Left,
+    /// No page of its own.
+    Off,
+}
+
+impl PageBreakSpec {
+    /// Its name as [`keys::PAGE_BREAK`] holds it.
+    fn code(self) -> &'static str {
+        match self {
+            PageBreakSpec::Page => "page",
+            PageBreakSpec::Right => "right",
+            PageBreakSpec::Left => "left",
+            PageBreakSpec::Off => "none",
+        }
+    }
+
+    /// The one [`keys::PAGE_BREAK`]'s `code` names.
+    fn of(code: &str) -> Option<PageBreakSpec> {
+        [
+            PageBreakSpec::Page,
+            PageBreakSpec::Right,
+            PageBreakSpec::Left,
+            PageBreakSpec::Off,
+        ]
+        .into_iter()
+        .find(|b| b.code() == code)
+    }
 }
 
 /// A style, as a file gives it, or the defaults: each value it sets, the
@@ -269,6 +353,16 @@ pub struct StyleSpec {
     /// "1.2" for the second heading of its level after the first above it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub numbered: Option<bool>,
+    /// Whether its paragraphs start a page, and which: as a book's
+    /// chapters start on a right-hand page.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub page_break: Option<PageBreakSpec>,
+    /// The page style the page they start takes, by name.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub page_break_style: Option<String>,
+    /// The number that page takes, 1 to 9 999; 0 continues the numbers.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub page_break_number: Option<u32>,
 }
 
 /// What the whole document shares, as a file gives it.
@@ -503,6 +597,19 @@ impl SheetSpec {
         options().to_string_pretty(self, config).unwrap_or_default()
     }
 
+    /// Its page styles, in order: `pages`, or the one `page` gives in a
+    /// file from before they chained, whose role, if it says none, is
+    /// "page".
+    pub fn page_specs(&self) -> Vec<PageSpec> {
+        match &self.page {
+            Some(page) if self.pages.is_empty() => vec![PageSpec {
+                role: page.role.clone().or_else(|| Some("page".to_string())),
+                ..page.clone()
+            }],
+            _ => self.pages.clone(),
+        }
+    }
+
     /// Checks everything [`SheetSpec::parse`] promises.
     pub fn check(&self) -> Result<(), SheetError> {
         check_name("the stylesheet's name", &self.name)?;
@@ -607,29 +714,84 @@ impl SheetSpec {
                 }
             }
         }
-        check_name("the page's name", &self.page.name)?;
-        let page = &self.page;
-        let width = check_length(
-            "the page's width",
-            page.width,
-            10 * MILLIMETRE..=2000 * MILLIMETRE,
+        let pages = self.page_specs();
+        if pages.is_empty() || (self.page.is_some() && !self.pages.is_empty()) {
+            return invalid("a stylesheet gives its page styles as pages, or one as page");
+        }
+        let page_names = names(
+            "page style",
+            pages.iter().map(|p| (&*p.name, p.role.as_deref())),
         )?;
-        let height = check_length(
-            "the page's height",
-            page.height,
-            10 * MILLIMETRE..=2000 * MILLIMETRE,
-        )?;
-        let top = check_length("the top margin", page.top, 0..=height / 2)?;
-        let bottom = check_length("the bottom margin", page.bottom, 0..=height / 2)?;
-        let left = check_length("the left margin", page.left, 0..=width / 2)?;
-        let right = check_length("the right margin", page.right, 0..=width / 2)?;
-        if top + bottom >= height || left + right >= width {
-            return invalid("the margins leave no room on the page");
+        for page in &pages {
+            for (what, name) in [("based on", &page.based_on), ("followed by", &page.next)] {
+                if let Some(name) = name
+                    && !page_names.contains(name.as_str())
+                {
+                    return invalid(format!(
+                        "{:?} is {what} {name:?}, which isn't a page style",
+                        page.name
+                    ));
+                }
+            }
+            if let Some(numbers) = &page.numbers
+                && !crate::Numbering::of(numbers).is_some_and(|n| n != crate::Numbering::Bullet)
+            {
+                return invalid(format!(
+                    "{:?}'s numbers must be \"1\", \"i\", \"I\", \"a\" or \"A\"",
+                    page.name
+                ));
+            }
+            // Its size and margins, along its chain.
+            let mut values: [Option<Length>; 6] = [None; 6];
+            let mut at = Some(page);
+            let mut steps = 0;
+            while let Some(p) = at {
+                steps += 1;
+                if steps > pages.len() {
+                    return invalid(format!("{:?} is based on itself", page.name));
+                }
+                for (value, (_, set)) in values.iter_mut().zip(p.lengths()) {
+                    *value = value.or(set);
+                }
+                at = p
+                    .based_on
+                    .as_deref()
+                    .and_then(|b| pages.iter().find(|q| q.name == b));
+            }
+            let [
+                Some(width),
+                Some(height),
+                Some(top),
+                Some(bottom),
+                Some(left),
+                Some(right),
+            ] = values
+            else {
+                return invalid(format!(
+                    "{:?} must give, or take from a page style it's based on, a width, a \
+                     height and four margins",
+                    page.name
+                ));
+            };
+            let size = 10 * MILLIMETRE..=2000 * MILLIMETRE;
+            let width = check_length("a page's width", width, size.clone())?;
+            let height = check_length("a page's height", height, size)?;
+            let top = check_length("the top margin", top, 0..=height / 2)?;
+            let bottom = check_length("the bottom margin", bottom, 0..=height / 2)?;
+            let left = check_length("the left margin", left, 0..=width / 2)?;
+            let right = check_length("the right margin", right, 0..=width / 2)?;
+            if top + bottom >= height || left + right >= width {
+                return invalid(format!(
+                    "{:?}'s margins leave no room on the page",
+                    page.name
+                ));
+            }
         }
         let refs = Names {
             faces: &faces,
             colours: &colours,
             tabs: &tabs,
+            pages: &page_names,
         };
         refs.check_style(&self.defaults)?;
         if self.defaults.face.is_none() && self.defaults.family.is_none() {
@@ -728,11 +890,13 @@ fn check_stops(stops: &[TabStopSpec]) -> Result<(), SheetError> {
     Ok(())
 }
 
-/// The names of a sheet's parts, which its styles refer to.
+/// The names of a sheet's parts and page styles, which its styles refer
+/// to.
 struct Names<'a> {
     faces: &'a BTreeSet<&'a str>,
     colours: &'a BTreeSet<&'a str>,
     tabs: &'a BTreeSet<&'a str>,
+    pages: &'a BTreeSet<&'a str>,
 }
 
 impl Names<'_> {
@@ -795,6 +959,23 @@ impl Names<'_> {
         if s.heading.is_some_and(|h| h > 6) {
             return invalid("a heading's level must be 1 to 6, or 0");
         }
+        if let Some(page) = &s.page_break_style
+            && !self.pages.contains(page.as_str())
+        {
+            return invalid(format!(
+                "{:?} starts pages in {page:?}, which isn't a page style",
+                s.name
+            ));
+        }
+        if s.page_break_number
+            .is_some_and(|n| i64::from(n) > crate::styles::MOST_PAGE_NUMBER)
+        {
+            return invalid(format!(
+                "{:?}'s pages restart at a number from 1 to {}, or 0",
+                s.name,
+                crate::styles::MOST_PAGE_NUMBER
+            ));
+        }
         Ok(())
     }
 }
@@ -804,6 +985,7 @@ struct Ids {
     faces: BTreeMap<String, ObjectId>,
     colours: BTreeMap<String, ObjectId>,
     tabs: BTreeMap<String, ObjectId>,
+    pages: BTreeMap<String, ObjectId>,
 }
 
 impl Ids {
@@ -872,6 +1054,15 @@ impl Ids {
         }
         if let Some(h) = s.heading {
             put(keys::HEADING, Value::Int(i64::from(h)));
+        }
+        if let Some(b) = s.page_break {
+            put(keys::PAGE_BREAK, Value::Text(b.code().to_string()));
+        }
+        if let Some(page) = s.page_break_style.as_ref().and_then(|p| self.pages.get(p)) {
+            put(keys::PAGE_BREAK_STYLE, Value::Ref(*page));
+        }
+        if let Some(n) = s.page_break_number {
+            put(keys::PAGE_BREAK_NUMBER, Value::Int(i64::from(n)));
         }
         props
     }
@@ -962,6 +1153,7 @@ impl SheetSpec {
             faces: BTreeMap::new(),
             colours: BTreeMap::new(),
             tabs: BTreeMap::new(),
+            pages: BTreeMap::new(),
         };
         for face in &self.faces {
             let mut props = identity(&face.name, face.role.as_deref());
@@ -1016,19 +1208,45 @@ impl SheetSpec {
             }
             part(StyleKind::List, props, id());
         }
-        let page = &self.page;
-        let mut props = identity(&page.name, Some("page"));
-        for (key, length) in [
-            (keys::PAGE_WIDTH, page.width),
-            (keys::PAGE_HEIGHT, page.height),
-            (keys::MARGIN_TOP, page.top),
-            (keys::MARGIN_BOTTOM, page.bottom),
-            (keys::MARGIN_LEFT, page.left),
-            (keys::MARGIN_RIGHT, page.right),
-        ] {
-            props.insert(key.to_string(), Value::Int(length.units()));
+        // Page styles: IDs first, so bases and those that follow can be
+        // further on.
+        let pages = self.page_specs();
+        for page in &pages {
+            let at = id();
+            ids.pages.insert(page.name.clone(), at);
         }
-        part(StyleKind::Page, props, id());
+        for page in &pages {
+            let mut props = identity(&page.name, page.role.as_deref());
+            for (key, length) in page.lengths() {
+                if let Some(length) = length {
+                    props.insert(key.to_string(), Value::Int(length.units()));
+                }
+            }
+            if let Some(numbers) = &page.numbers {
+                props.insert(keys::PAGE_NUMBERS.to_string(), Value::Text(numbers.clone()));
+            }
+            if let Some(mirrored) = page.mirrored {
+                props.insert(keys::MIRRORED.to_string(), Value::Bool(mirrored));
+            }
+            if let Some(next) = page.next.as_ref().and_then(|n| ids.pages.get(n)) {
+                props.insert(keys::NEXT_PAGE.to_string(), Value::Ref(*next));
+            }
+            let at = ids.pages[&page.name];
+            let base = page
+                .based_on
+                .as_ref()
+                .and_then(|b| ids.pages.get(b))
+                .copied();
+            styles.push((
+                at,
+                Style {
+                    sheet,
+                    kind: StyleKind::Page,
+                    base,
+                    props,
+                },
+            ));
+        }
         // Styles: IDs first, so bases can name styles further on.
         let kinds = [
             (StyleKind::Paragraph, &self.paragraph),
@@ -1137,22 +1355,63 @@ impl SheetSpec {
             _ => None,
         };
         let role = |props: &Props| text(props, keys::ROLE);
-        // Its page style: the first, which must give the page whole.
-        let page = sheet
+        // Its page styles, every one that gives its page whole along its
+        // chain, each once by name, with what refers to one left out
+        // taken as unset; there must be one.
+        let mut page_names: BTreeMap<ObjectId, String> = BTreeMap::new();
+        for &id in &sheet.styles {
+            if document
+                .style(id)
+                .is_some_and(|s| s.kind == StyleKind::Page)
+                && crate::styles::page_style(document, id).is_some()
+                && let Some(name) = name_of(id)
+                && !page_names.values().any(|n| *n == name)
+            {
+                page_names.insert(id, name);
+            }
+        }
+        let pages: Vec<PageSpec> = sheet
             .styles
             .iter()
-            .filter_map(|&id| Some((id, document.style(id)?)))
-            .find(|(_, s)| s.kind == StyleKind::Page)?;
-        let get = |key: &str| int(&page.1.props, key).map(length_of);
-        let page = PageSpec {
-            name: name_of(page.0).unwrap_or_else(page_name),
-            width: get(keys::PAGE_WIDTH)?,
-            height: get(keys::PAGE_HEIGHT)?,
-            top: get(keys::MARGIN_TOP)?,
-            bottom: get(keys::MARGIN_BOTTOM)?,
-            left: get(keys::MARGIN_LEFT)?,
-            right: get(keys::MARGIN_RIGHT)?,
-        };
+            .filter_map(|&id| {
+                let name = page_names.get(&id)?.clone();
+                let props = &document.style(id)?.props;
+                let named = |key: &str| match props.get(key) {
+                    Some(Value::Ref(r)) => page_names.get(r).cloned(),
+                    _ => None,
+                };
+                let get = |key: &str| {
+                    int(props, key)
+                        .filter(|n| crate::styles::valid(key)(&Value::Int(*n)))
+                        .map(length_of)
+                };
+                Some(PageSpec {
+                    name,
+                    role: role(props),
+                    based_on: document
+                        .style(id)?
+                        .base
+                        .and_then(|b| page_names.get(&b).cloned()),
+                    next: named(keys::NEXT_PAGE),
+                    numbers: text(props, keys::PAGE_NUMBERS).filter(|n| {
+                        crate::styles::valid(keys::PAGE_NUMBERS)(&Value::Text(n.clone()))
+                    }),
+                    mirrored: match props.get(keys::MIRRORED) {
+                        Some(Value::Bool(b)) => Some(*b),
+                        _ => None,
+                    },
+                    width: get(keys::PAGE_WIDTH),
+                    height: get(keys::PAGE_HEIGHT),
+                    top: get(keys::MARGIN_TOP),
+                    bottom: get(keys::MARGIN_BOTTOM),
+                    left: get(keys::MARGIN_LEFT),
+                    right: get(keys::MARGIN_RIGHT),
+                })
+            })
+            .collect();
+        if pages.is_empty() {
+            return None;
+        }
         let colour = |key: &str| -> String {
             match sheet.props.get(key) {
                 Some(Value::Ref(id)) => name_of(*id).unwrap_or_default(),
@@ -1192,7 +1451,8 @@ impl SheetSpec {
             colours: Vec::new(),
             tabs: Vec::new(),
             lists: Vec::new(),
-            page,
+            page: None,
+            pages,
             defaults: spec_values(document, &sheet.props),
             paragraph: Vec::new(),
             character: Vec::new(),
@@ -1377,5 +1637,19 @@ fn spec_values(document: &Document, props: &Props) -> StyleSpec {
     s.hyphenate = flag(keys::HYPHENATE);
     s.code = flag(keys::CODE);
     s.numbered = flag(keys::NUMBERED);
+    s.page_break = match props.get(keys::PAGE_BREAK) {
+        Some(Value::Text(t)) => PageBreakSpec::of(t),
+        _ => None,
+    };
+    s.page_break_style = match props.get(keys::PAGE_BREAK_STYLE) {
+        Some(Value::Ref(id)) => name_of(id),
+        _ => None,
+    };
+    s.page_break_number = match props.get(keys::PAGE_BREAK_NUMBER) {
+        Some(Value::Int(n)) if (0..=crate::styles::MOST_PAGE_NUMBER).contains(n) => {
+            u32::try_from(*n).ok()
+        }
+        _ => None,
+    };
     s
 }

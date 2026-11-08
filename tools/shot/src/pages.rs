@@ -293,7 +293,7 @@ pub(crate) fn neutral() -> story::SheetSpec {
 
 /// Neutral's page style.
 pub(crate) fn page_style() -> canvas::PageStyle {
-    story::StyleSheet::from_spec(&neutral()).page
+    story::StyleSheet::from_spec(&neutral()).page()
 }
 
 /// The sample document in M1's paragraph styles, in automatic pages of
@@ -316,7 +316,13 @@ pub(crate) fn document_with(style: &canvas::PageStyle, serif: &str, sans: &str) 
     let paragraphs: Vec<(String, Vec<(String, doc::Props)>)> =
         ron::from_str(&spec("documents", "m1-sample")).expect("a document");
     let document = story::document(&neutral(), &paragraphs);
-    canvas::automatic(&document, &sheet, style, fonts())
+    // Its pages are all of `style`.
+    sheet.pages = vec![canvas::PageStyle {
+        id: None,
+        next: 0,
+        ..*style
+    }];
+    canvas::automatic(&document, &sheet, fonts())
 }
 
 /// The document with every kind of block (`spec/documents/m2-blocks.ron`)
@@ -332,7 +338,7 @@ pub fn blocks_pages() -> canvas::Pages {
     let blocks: Vec<story::BlockSpec> =
         ron::from_str(&spec("documents", "m2-blocks")).expect("a document");
     let document = story::build(&neutral(), &blocks);
-    canvas::automatic(&document, &sheet, &sheet.page, fonts())
+    canvas::automatic(&document, &sheet, fonts())
 }
 
 /// The document with pictures, side by side on a grey sheet.
@@ -354,7 +360,7 @@ pub fn pictures_pages() -> canvas::Pages {
         crate::drawing::photograph().clone(),
     );
     pictures.insert("heart".to_string(), crate::drawing::icon());
-    canvas::automatic_with(&document, &sheet, &sheet.page, fonts(), &pictures)
+    canvas::automatic_with(&document, &sheet, fonts(), &pictures)
 }
 
 /// The spec `spec/{dir}/{name}.ron`.

@@ -9,7 +9,6 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::{Resources, blocks};
-use canvas::Piece;
 use chrome::{Arg, CommandState, Key, Modifiers};
 use doc::{Document, History, Object, ObjectId, Op, Paragraph, Props, Run, Transaction, Value};
 use rayon::prelude::*;
@@ -237,13 +236,22 @@ struct Laid {
     units: Vec<std::ops::Range<usize>>,
     /// The blocks poured.
     blocks: Vec<canvas::Block>,
-    pages: Vec<Vec<Piece>>,
+    /// The pages, each its style, number and pieces.
+    pages: Vec<canvas::Filled>,
+    /// Where each page's top is in the pages view, below the first's, but
+    /// for the gaps between them: the heights of the pages before it.
+    tops: Vec<i64>,
     /// Where each paragraph's lines are: (page, top within the page's
     /// body), by paragraph and line.
     places: Vec<Vec<(usize, i64)>>,
     /// Each paragraph's words, for the status bar, counted when it's laid
     /// out.
     words: Vec<usize>,
+    /// The units that landed on pages of another width than the story's,
+    /// set again there: each one's block and paragraphs as laid out for
+    /// the story's width, put back before it's laid out again, so a layout
+    /// kept is always one for the width it's kept for.
+    reset: Vec<canvas::Reset>,
 }
 
 /// A panel of things to choose from, such as documents to open: each
@@ -494,8 +502,10 @@ impl Editor {
                 units: Vec::new(),
                 blocks: Vec::new(),
                 pages: Vec::new(),
+                tops: Vec::new(),
                 places: Vec::new(),
                 words: Vec::new(),
+                reset: Vec::new(),
             },
             document,
             history,
@@ -652,8 +662,22 @@ impl Editor {
     /// kept, every other paragraph keeps its layout where it is, and only
     /// the changed paragraph's block is made again before pouring.
     fn relayout(&mut self, all: bool) {
+        // What was set again for pages of another width goes back to how
+        // it was laid out, so what's kept below is what was laid out for
+        // the story's width.
+        for reset in std::mem::take(&mut self.laid.reset) {
+            let u = reset.unit;
+            if let Some(unit) = self.laid.units.get(u).cloned()
+                && unit.end <= self.laid.paragraphs.len()
+                && reset.paragraphs.len() == unit.len()
+                && u < self.laid.blocks.len()
+            {
+                self.laid.paragraphs[unit].clone_from_slice(&reset.paragraphs);
+                self.laid.blocks[u] = reset.block;
+            }
+        }
         let all = self.restyle() || all;
-        let width = self.page_style().body_width();
+        let width = self.story_width();
         // Whether `id` is the very object it was when last laid out.
         let was = self.laid.document.clone();
         let now = &self.document;
@@ -833,31 +857,66 @@ impl Editor {
             words.into_iter().map(|w| w.unwrap_or(0)).collect()
         };
         // The blocks to pour: those of changed paragraphs made again, when
-        // the flow is kept.
+        // the flow is kept. In a draft, a block that starts a page has room
+        // above it for the line that says so.
         let look = &self.sheet.blocks;
-        let (units, blocks) = if same_flow && self.laid.blocks.len() == self.laid.units.len() {
+        let room = match self.view {
+            View::Pages => 0,
+            View::Draft => self.draft_room(),
+        };
+        let block = |paragraphs: &[ParagraphLayout], units: &[std::ops::Range<usize>], u| {
+            let mut block = canvas::block(paragraphs, units, u, look);
+            if block.page_break.is_some() {
+                block.space_before += room;
+            }
+            block
+        };
+        let (units, mut blocks) = if same_flow && self.laid.blocks.len() == self.laid.units.len() {
             let units = std::mem::take(&mut self.laid.units);
             let mut blocks = std::mem::take(&mut self.laid.blocks);
             for &k in &todo {
                 let u = units.partition_point(|r| r.end <= k);
-                blocks[u] = canvas::block(&paragraphs, &units, u, look);
+                blocks[u] = block(&paragraphs, &units, u);
             }
             (units, blocks)
         } else {
             let units = canvas::units(&paragraphs);
             let blocks = (0..units.len())
-                .map(|u| canvas::block(&paragraphs, &units, u, look))
+                .map(|u| block(&paragraphs, &units, u))
                 .collect();
             (units, blocks)
         };
-        let pages = canvas::paginate(self.page_style().body_height(), &blocks);
+        // Poured into pages of the sheet's page styles, those that land on
+        // one of another width set again there; or into the draft's
+        // column.
+        let chain = match self.view {
+            View::Pages => canvas::Chain::of(&self.sheet),
+            View::Draft => canvas::Chain::column(width),
+        };
+        let hyphenation = self.res.hyphenation();
+        let (pages, reset) = canvas::pour(
+            composed.as_ref().unwrap_or(&self.document),
+            &self.sheet,
+            self.res.fonts(),
+            &hyphenation,
+            &chain,
+            &mut paragraphs,
+            &units,
+            &mut blocks,
+        );
+        let mut tops = Vec::with_capacity(pages.len());
+        let mut top = 0;
+        for page in &pages {
+            tops.push(top);
+            top += self.page_at_style(page.style).height;
+        }
         let mut places: Vec<Vec<(usize, i64)>> = paragraphs
             .iter()
             .map(|p| vec![(0, 0); p.layout.lines.len()])
             .collect();
         let pad = look.cell_padding;
-        for (n, pieces) in pages.iter().enumerate() {
-            for piece in pieces {
+        for (n, page) in pages.iter().enumerate() {
+            for piece in &page.pieces {
                 let unit = units[piece.block].clone();
                 // A rule across the text has no lines of text.
                 if unit.is_empty() {
@@ -891,8 +950,10 @@ impl Editor {
             blocks,
             paragraphs,
             pages,
+            tops,
             places,
             words,
+            reset,
         };
     }
 
@@ -1019,43 +1080,110 @@ impl Editor {
             .max(160 * PIXEL)
     }
 
-    /// The page the story is poured into: the page style's, or as a
-    /// draft, one column as tall as it needs, without margins.
-    pub(crate) fn page_style(&self) -> canvas::PageStyle {
+    /// How wide the story's paragraphs are laid out: the body of the page
+    /// style most of its pages take, those on pages of another width set
+    /// again there; or the draft's column.
+    fn story_width(&self) -> i64 {
         match self.view {
-            View::Pages => self.sheet.page,
-            View::Draft => canvas::PageStyle {
-                width: self.column(),
-                height: i64::MAX / 8,
-                top: 0,
-                bottom: 0,
-                left: 0,
-                right: 0,
-            },
+            View::Pages => self.sheet.settled_page().body_width(),
+            View::Draft => self.column(),
         }
+    }
+
+    /// The page style of the sheet's pages at `style`: as a draft, one
+    /// column as tall as it needs, without margins.
+    fn page_at_style(&self, style: usize) -> canvas::PageStyle {
+        match self.view {
+            View::Pages => self
+                .sheet
+                .pages
+                .get(style)
+                .copied()
+                .unwrap_or_else(|| self.sheet.page()),
+            View::Draft => canvas::PageStyle::new(self.column(), i64::MAX / 8, 0, 0, 0, 0),
+        }
+    }
+
+    /// Page `n`'s style, its size and margins; as a draft, the column.
+    pub(crate) fn page_at(&self, n: usize) -> canvas::PageStyle {
+        let style = self.laid.pages.get(n).map_or(0, |p| p.style);
+        self.page_at_style(style)
+    }
+
+    /// The room a draft has above a paragraph that starts a page, for
+    /// the line that says so.
+    pub(crate) fn draft_room(&self) -> i64 {
+        self.res.sizes.page_gap.units() * 2
+    }
+
+    /// What a draft's line says of `page_break`: "Right-hand page ·
+    /// Chapter pages · from 1": the page it starts, its page style if it
+    /// names one, and the number it restarts at, as that style numbers.
+    pub(crate) fn break_label(&self, page_break: &story::PageBreak) -> String {
+        let mut parts = vec![
+            match page_break.side {
+                story::Side::Next => "New page",
+                story::Side::Right => "Right-hand page",
+                story::Side::Left => "Left-hand page",
+            }
+            .to_string(),
+        ];
+        let style = page_break.style.and_then(|s| self.sheet.pages.get(s));
+        if let Some(name) = style
+            .and_then(|s| s.id)
+            .and_then(|id| self.document.style(id))
+            .and_then(|s| match s.props.get(keys::NAME) {
+                Some(Value::Text(name)) => Some(name.clone()),
+                _ => None,
+            })
+        {
+            parts.push(name);
+        }
+        if let Some(number) = page_break.number {
+            let numbers = style.map_or(story::Numbering::Decimal, |s| s.numbers);
+            parts.push(format!("from {}", numbers.number(number)));
+        }
+        parts.join(" · ")
+    }
+
+    /// Where page `n`'s body is on it: its left margin, mirrored on a
+    /// left-hand page where its style says, and its top one.
+    pub(crate) fn body_of(&self, n: usize) -> (i64, i64) {
+        let page = self.page_at(n);
+        let number = self.laid.pages.get(n).map_or(1, |p| p.number);
+        (page.left_of(number), page.top)
+    }
+
+    /// The page the caret is on.
+    pub(crate) fn caret_page(&self) -> usize {
+        let (k, cursor) = self.cursor(self.focus);
+        let line = self.laid.paragraphs[k].layout.line_of(cursor);
+        self.laid.places[k][line].0
     }
 
     /// How tall the draft's text is.
     fn draft_height(&self) -> i64 {
-        let Some(pieces) = self.laid.pages.first() else {
+        let Some(page) = self.laid.pages.first() else {
             return 0;
         };
-        pieces.last().map_or(0, |piece| {
+        page.pieces.last().map_or(0, |piece| {
             let block = &self.laid.blocks[piece.block];
             piece.y + block.lines[piece.lines.clone()].iter().sum::<i64>()
         })
     }
 
     /// Page `n`'s top left, in document coordinates: centred across the
-    /// area, on a whole pixel, so its edges are sharp.
+    /// area, on a whole pixel, so its edges are sharp; below the pages
+    /// before it, each its own height.
     fn page_origin(&self, n: usize) -> (i64, i64) {
         let (top, gap) = self.gaps();
         let whole = |x: i64| (x + PIXEL / 2).div_euclid(PIXEL) * PIXEL;
         match self.view {
             View::Pages => {
-                let page = &self.sheet.page;
+                let page = self.page_at(n);
                 let x = whole((self.width - page.width) / 2).max(gap);
-                (x, top + n as i64 * (page.height + gap))
+                let above = self.laid.tops.get(n).copied().unwrap_or(0);
+                (x, top + above + n as i64 * gap)
             }
             View::Draft => (whole((self.width - self.column()) / 2), top),
         }
@@ -1064,9 +1192,31 @@ impl Editor {
     fn document_height(&self) -> i64 {
         let (top, gap) = self.gaps();
         match self.view {
-            View::Pages => top + self.laid.pages.len() as i64 * (self.sheet.page.height + gap),
+            View::Pages => {
+                let n = self.laid.pages.len();
+                let last = n.saturating_sub(1);
+                let height =
+                    self.laid.tops.get(last).copied().unwrap_or(0) + self.page_at(last).height;
+                top + height + n as i64 * gap
+            }
             View::Draft => 2 * top + self.draft_height(),
         }
+    }
+
+    /// The page at `doc_y` down the pages: the last whose top is above
+    /// it, or the first.
+    fn page_at_y(&self, doc_y: i64) -> usize {
+        // The first page whose top is below it, found by halves.
+        let (mut low, mut high) = (0, self.laid.pages.len());
+        while low < high {
+            let mid = (low + high) / 2;
+            if self.page_origin(mid).1 <= doc_y {
+                low = mid + 1;
+            } else {
+                high = mid;
+            }
+        }
+        low.saturating_sub(1)
     }
 
     /// Where line `line` of paragraph `k` starts, in window coordinates:
@@ -1074,12 +1224,12 @@ impl Editor {
     fn line_origin(&self, k: usize, line: usize) -> (i64, i64) {
         let (n, y) = self.laid.places[k][line];
         let (px, py) = self.page_origin(n);
-        let page = &self.page_style();
+        let (left, top_margin) = self.body_of(n);
         let p = &self.laid.paragraphs[k];
         let top = p.layout.lines[line].top;
         (
-            px + page.left + p.x(),
-            self.top() - self.scroll + py + page.top + y - top,
+            px + left + p.x(),
+            self.top() - self.scroll + py + top_margin + y - top,
         )
     }
 
@@ -1123,21 +1273,36 @@ impl Editor {
         (x + caret.x, y + caret.top, y + caret.bottom)
     }
 
-    /// The position at (`x`, `y`) in the window.
+    /// The position at (`x`, `y`) in the window. On a page with no text,
+    /// as a blank page put in before a right-hand start, it's the start
+    /// of the next page's text, the paragraph that starts that page.
     fn hit(&self, x: i64, y: i64) -> Position {
-        let page = &self.page_style();
         let doc_y = y - self.top() + self.scroll;
-        let (top, gap) = self.gaps();
-        let stride = page.height + gap;
-        let last = self.laid.pages.len().saturating_sub(1);
-        let n = (((doc_y - top).max(0)) / stride).min(last as i64) as usize;
+        let n = self.page_at_y(doc_y);
+        let texts = |page: &canvas::Filled| {
+            page.pieces
+                .iter()
+                .any(|p| !self.laid.units[p.block].is_empty())
+        };
+        if self.laid.pages.get(n).is_some_and(|p| !texts(p))
+            && let Some(next) = self.laid.pages[n..].iter().find(|p| texts(p))
+            && let Some(piece) = next
+                .pieces
+                .iter()
+                .find(|p| !self.laid.units[p.block].is_empty())
+        {
+            let k = self.laid.units[piece.block].start;
+            let start = self.laid.paragraphs[k].layout.line_start(piece.lines.start);
+            return self.position(k, start);
+        }
         let (px, py) = self.page_origin(n);
-        let body_y = doc_y - py - page.top;
-        let body_x = x - px - page.left;
+        let (left, top_margin) = self.body_of(n);
+        let body_y = doc_y - py - top_margin;
+        let body_x = x - px - left;
         // The line nearest that height on that page; in a table's row, in
         // the cell across from it.
         let mut best: Option<(i64, usize, usize)> = None;
-        for piece in &self.laid.pages[n] {
+        for piece in &self.laid.pages[n].pieces {
             let unit = self.laid.units[piece.block].clone();
             if unit.is_empty() {
                 // A rule: the caret goes to the text around it.
@@ -2404,20 +2569,32 @@ impl Editor {
     pub fn pages(&self) -> canvas::Pages {
         let look = &self.sheet.blocks;
         if self.view == View::Draft {
-            let page = &self.sheet.page;
-            let flow = story::flow(&self.document, &self.sheet, page.body_width());
+            // Laid out as pages lay it out: to the width most pages have,
+            // on the worker pool, and poured as the window pours it.
+            let width = self.sheet.settled_page().body_width();
+            let flow = story::flow(&self.document, &self.sheet, width);
             let hyphenation = self.res.hyphenation();
             let (document, sheet, fonts) = (&self.document, &self.sheet, self.res.fonts());
-            let paragraphs: Vec<ParagraphLayout> = flow
+            let mut paragraphs: Vec<ParagraphLayout> = flow
                 .entries
                 .par_iter()
                 .map(|e| story::lay_out_at(document, e.id, &e.place, sheet, fonts, &hyphenation))
                 .collect();
-            let blocks = canvas::blocks(&paragraphs, look);
-            let pages = canvas::paginate(page.body_height(), &blocks);
+            let units = canvas::units(&paragraphs);
+            let mut blocks = canvas::blocks(&paragraphs, look);
+            let (pages, _) = canvas::pour(
+                document,
+                sheet,
+                fonts,
+                &hyphenation,
+                &canvas::Chain::of(sheet),
+                &mut paragraphs,
+                &units,
+                &mut blocks,
+            );
             return canvas::Pages {
                 pages: canvas::draw(
-                    page,
+                    &self.sheet.pages,
                     look,
                     &paragraphs,
                     &pages,
@@ -2429,7 +2606,7 @@ impl Editor {
         }
         canvas::Pages {
             pages: canvas::draw(
-                &self.sheet.page,
+                &self.sheet.pages,
                 look,
                 &self.laid.paragraphs,
                 &self.laid.pages,
@@ -2730,17 +2907,44 @@ impl Editor {
         self.line_origin(k, line)
     }
 
+    /// Page `n` as it's printed: "xii", "14".
+    pub(crate) fn page_label(&self, n: usize) -> String {
+        canvas::label(&self.sheet.pages, &self.laid.pages, n)
+    }
+
+    /// Where the caret is among the pages, as they're printed: "Page 14
+    /// of 230", of the last page numbered on from it before the numbers
+    /// restart, or, numbered other than in figures, "Page xii".
+    fn page_place(&self) -> String {
+        let n = self.caret_page();
+        let pages = &self.laid.pages;
+        let label = self.page_label(n);
+        let figures = self
+            .sheet
+            .pages
+            .get(pages[n].style)
+            .is_none_or(|p| p.numbers == story::Numbering::Decimal);
+        if !figures {
+            return format!("Page {label}");
+        }
+        let mut last = n;
+        while pages
+            .get(last + 1)
+            .is_some_and(|p| p.number == pages[last].number.saturating_add(1))
+        {
+            last += 1;
+        }
+        format!("Page {label} of {}", pages[last].number)
+    }
+
     /// What the status bar says: the page, or that it's a draft, the
     /// style and size at the caret, and the document's words.
     pub fn status(&self) -> String {
-        let (k, cursor) = self.cursor(self.focus);
-        let line = self.laid.paragraphs[k].layout.line_of(cursor);
-        let page = self.laid.places[k][line].0 + 1;
         let words: usize = self.laid.words.iter().sum();
         let p = self.paragraph(self.focus.paragraph);
         let style = &self.sheet.style_of(p).name;
         let place = match self.view {
-            View::Pages => format!("Page {page} of {}", self.laid.pages.len()),
+            View::Pages => self.page_place(),
             View::Draft => "Draft".to_string(),
         };
         format!(
@@ -2760,7 +2964,7 @@ pub(crate) struct ViewParts<'a> {
     pub paragraphs: &'a [ParagraphLayout],
     pub units: &'a [std::ops::Range<usize>],
     pub blocks: &'a [canvas::Block],
-    pub pieces: &'a [Vec<Piece>],
+    pub pieces: &'a [canvas::Filled],
     pub pictures: &'a canvas::Pictures,
     /// The selection, as (paragraph, byte) at its start and end.
     pub selection: Option<(usize, usize, usize, usize)>,

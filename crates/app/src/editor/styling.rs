@@ -779,7 +779,7 @@ impl Editor {
             self.message = "The document has no page style".to_string();
             return;
         };
-        let mut check = self.sheet.page;
+        let mut check = self.sheet.page();
         for (key, value) in values {
             match *key {
                 keys::PAGE_WIDTH => check.width = *value,

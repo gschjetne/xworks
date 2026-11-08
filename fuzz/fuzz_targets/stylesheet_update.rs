@@ -41,7 +41,7 @@ fuzz_target!(|data: &[u8]| {
             assert_eq!(again.to_snapshot().objects, document.to_snapshot().objects);
             let sheet = StyleSheet::of(&updated, &program);
             assert_eq!(sheet.origin, Some((newer.name.clone(), newer.version)));
-            assert!(sheet.page.body_width() > 0 && sheet.page.body_height() > 0);
+            assert!(sheet.page().body_width() > 0 && sheet.page().body_height() > 0);
         }
     }
 });

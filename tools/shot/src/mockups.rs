@@ -584,14 +584,7 @@ pub(crate) fn draft_dark() -> Page {
     let x = ((WIDTH - column) / 2.0).round();
     win.ruler(top, WIDTH, x, column);
     // The sample's text in a column, in the look's ink, on the desk.
-    let style = canvas::PageStyle {
-        width: px(column),
-        height: 100 * text::units::INCH,
-        top: 0,
-        bottom: 0,
-        left: 0,
-        right: 0,
-    };
+    let style = canvas::PageStyle::new(px(column), 100 * text::units::INCH, 0, 0, 0, 0);
     let mut drawn = document_with(&style, SERIF, SANS).pages.swap_remove(0);
     // Its white background goes, and its black text takes the ink.
     drawn.items.remove(0);

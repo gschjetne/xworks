@@ -118,9 +118,14 @@ impl Editor {
     }
 
     /// The size a picture `width` by `height` pixels is placed at: at 96
-    /// pixels to the inch, scaled down to fit the page's body.
+    /// pixels to the inch, scaled down to fit the body of the page the
+    /// caret is on.
     fn placed_size(&self, width: u32, height: u32) -> (i64, i64) {
-        super::markdown::placed_size(&self.sheet.page, width, height)
+        let page = match self.view {
+            super::View::Pages => self.page_at(self.caret_page()),
+            super::View::Draft => self.sheet.settled_page(),
+        };
+        super::markdown::placed_size(&page, width, height)
     }
 
     /// Decodes the pictures `ids` names that aren't decoded yet, from the

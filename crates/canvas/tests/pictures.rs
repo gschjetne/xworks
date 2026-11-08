@@ -26,7 +26,7 @@ fn neutral() -> story::SheetSpec {
 /// Neutral resolved, as a document made in it has it, and its page.
 fn styles() -> (StyleSheet, PageStyle) {
     let sheet = StyleSheet::from_spec(&neutral());
-    let page = sheet.page;
+    let page = sheet.page();
     (sheet, page)
 }
 
@@ -84,11 +84,11 @@ fn pictures_are_drawn_where_their_characters_stand() {
             ),
         ],
     );
-    let (sheet, style) = styles();
+    let (sheet, _) = styles();
     let mut pictures = Pictures::new();
     pictures.insert("inline".to_string(), solid([200, 0, 0, 255]));
     pictures.insert("figure".to_string(), solid([0, 0, 200, 255]));
-    let pages = canvas::automatic_with(&document, &sheet, &style, fonts(), &pictures);
+    let pages = canvas::automatic_with(&document, &sheet, fonts(), &pictures);
     let items = &pages.pages[0].items;
     let images: Vec<(scene::Rect, Option<String>, Option<scene::Source>)> = items
         .iter()
@@ -139,7 +139,7 @@ fn pictures_are_drawn_where_their_characters_stand() {
         .count();
     assert_eq!(tints, 1);
     // Without the pictures, each is a tint.
-    let bare = canvas::automatic(&document, &sheet, &style, fonts());
+    let bare = canvas::automatic(&document, &sheet, fonts());
     assert!(
         !bare.pages[0]
             .items

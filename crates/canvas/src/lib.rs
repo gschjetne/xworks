@@ -1,37 +1,60 @@
 //! The canvas substrate: pages, masters and the open pasteboard, frames, and
 //! automatic pagination (docs/ARCHITECTURE.md, section 4). So far it has
-//! M1's first form, grown through M2: automatic pages from one page style,
-//! the mode the word processor grows from, a story's laid-out paragraphs
-//! poured into them and drawn.
+//! M1's first form, grown through M2 and M3's W2: automatic pages in a
+//! chain of page styles, the mode the word processor grows from, a story's
+//! laid-out paragraphs poured into them and drawn.
 //!
-//! - [`PageStyle`]: a page's size and margins, a document's page style.
-//! - [`paginate`]: blocks of lines poured into pages, breaking paragraphs
-//!   between lines; [`blocks`] makes them of a story's paragraphs, a
-//!   table's row as one, and of its rules across the text, Markdown's
-//!   thematic breaks, a hairline each with room around it.
+//! - [`PageStyle`]: a page's size and margins, whether left-hand pages
+//!   mirror them, how its pages are numbered and the style that follows
+//!   it; [`Chain`] and [`Frame`], a stylesheet's page styles as pouring
+//!   takes them.
+//! - [`paginate`]: blocks of lines poured into pages of a chain of page
+//!   styles, breaking paragraphs between lines and starting pages where
+//!   breaks say ([`PageBreak`]): each page's style, number and pieces
+//!   ([`Filled`]), and where its pouring started ([`Start`]). [`blocks`]
+//!   makes them of a story's paragraphs, a table's row as one, and of its
+//!   rules across the text, Markdown's thematic breaks, a hairline each
+//!   with room around it.
+//! - [`pour`] and [`Setter`]: a story's laid-out paragraphs poured, those
+//!   landing on a page of another width set again at that width.
 //! - [`paint_page`] and [`draw`]: a page's pieces as display lists, with
 //!   list markers and tasks' boxes, quotes' bars, code on its tint, lines
 //!   through struck text, tables' rules and rules across the text, and
 //!   the pictures in the text ([`Pictures`]), each standing on its line's
 //!   baseline with its alternative text. Rules are drawn, not text, so a
-//!   PDF has them as artifacts.
+//!   PDF has them as artifacts. Each page is labelled with its number as
+//!   printed ([`label`]).
 //! - [`structure`]: the story's blocks, nested, for tagged PDF; a
 //!   paragraph of one picture alone is a figure.
 //! - [`automatic`] and [`automatic_with`]: a document's story poured into
 //!   automatic pages and drawn, page by page, as display lists.
 //!
-//! The rules where a page breaks:
+//! The rules where a page breaks, and which page comes next:
 //!
 //! - A paragraph that doesn't fit breaks between lines, with at least
 //!   [`ORPHANS`] of its lines at the foot of a page and [`WIDOWS`] at the
 //!   top of the next, where it has that many.
 //! - A block that keeps with the next, as headings do, moves to the next
 //!   page rather than end a page without the start of the block after it;
-//!   a run of such blocks moves together.
+//!   a run of such blocks moves together. It never keeps with a block that
+//!   starts a page, so a heading never jumps a break.
 //! - Space before a block is dropped at the top of a page, and space after
 //!   one at the foot.
 //! - Where a page is too short to keep those rules, it takes what fits;
 //!   a line taller than the page still goes on a page of its own.
+//! - A block whose paragraph starts a page ends the page before it, and
+//!   its page takes the style and the number its break says, or else the
+//!   style the page before names to follow it and the number after its.
+//!   The first page takes the chain's first style and the number 1.
+//! - Sides go by number, odd on the right: a start that must be on one
+//!   side has a blank page before it where its number would put it on the
+//!   other, counted and numbered, in the style the chain gives it.
+//! - Each page's body is its style's; lines are set for its width, so a
+//!   block starting on a page of another width than it was laid out for is
+//!   set again at that width, and a paragraph crossing onto one is set
+//!   again from that page's first line (project owner, 2026-11-01, review
+//!   dkvf0b3a). A paragraph's layout then depends on the widths of the
+//!   pages it falls on, besides itself, its style and its place.
 //!
 //! # What a caller may rely on
 //!
@@ -41,19 +64,33 @@
 //! - **The rules above hold** (unit tests `what_fits_stays_on_one_page`,
 //!   `a_paragraph_breaks_between_lines`, `no_widows_no_orphans`,
 //!   `headings_keep_with_what_follows`, `a_heading_at_the_top_of_a_page_stays`,
-//!   `space_before_goes_at_the_top_of_a_page` and
-//!   `a_line_taller_than_the_page_gets_one`).
+//!   `space_before_goes_at_the_top_of_a_page`,
+//!   `a_line_taller_than_the_page_gets_one`, `a_forced_break_ends_the_page`,
+//!   `a_heading_never_jumps_a_break`,
+//!   `a_right_hand_start_has_a_blank_page_before_it_where_it_would_fall_left`,
+//!   `pages_follow_the_chain_and_breaks_name_their_styles` and
+//!   `a_paragraph_crossing_onto_a_narrower_page_is_set_again_from_its_first_line`;
+//!   over random chains, breaks and widths, `tests/properties.rs`,
+//!   `keep_with_next_never_crosses_a_forced_break` and
+//!   `pages_go_by_the_chain_and_the_breaks`).
 //! - **Every line of every block is placed once, in order,** within its
-//!   page, but a line taller than the page alone on one, and there's
-//!   always a page, if only an empty one (`tests/properties.rs`,
-//!   `every_line_is_placed_once_in_order_and_fits`).
+//!   page's body, as it's set for that page's width, but a line taller
+//!   than the page alone on one, and there's always a page, if only an
+//!   empty one (`tests/properties.rs`,
+//!   `every_line_is_placed_once_in_order_and_fits` and
+//!   `lines_on_each_page_are_set_for_its_width`); each page says where its
+//!   pouring started (`each_page_says_where_it_starts`).
 //! - **Breaks stay put:** where a page breaks depends only on what comes
 //!   before the break and the run of kept-together blocks it ends in, so
-//!   editing a block leaves every page before that run's page as it was
-//!   (`tests/properties.rs`, `breaks_before_an_edit_stay_put`;
-//!   `tests/document.rs`, `an_edit_leaves_the_pages_before_it`). The same
-//!   blocks always give the same pages (`the_same_blocks_give_the_same_pages`;
-//!   `the_same_document_breaks_the_same_way`).
+//!   editing a block leaves every page before that run's page as it was,
+//!   its style and number too (`tests/properties.rs`,
+//!   `breaks_before_an_edit_stay_put`; `tests/document.rs`,
+//!   `an_edit_leaves_the_pages_before_it`). The same blocks always give the
+//!   same pages (`the_same_blocks_give_the_same_pages`;
+//!   `the_same_document_breaks_the_same_way`). A block's lines set again
+//!   for a page's width are kept by the unit and the widths it's set at
+//!   ([`Setter`]), so a layout made for one width is never taken for
+//!   another.
 //! - **Pages hold their text:** a document's blocks draw within its
 //!   margins, and every glyph run and image points into the structure, so
 //!   tagged PDF and screen readers find it (`tests/document.rs`,
@@ -69,9 +106,12 @@
 //!
 //! # What it doesn't promise
 //!
-//! - Masters, the open pasteboard, frames, threading stories through them,
-//!   floats, footnotes and columns: they come with Write (T1) and the
-//!   canvas track.
+//! - Masters, headers and footers, the open pasteboard, frames, threading
+//!   stories through them, floats, footnotes and columns: they come with
+//!   Write (T1) and the canvas track.
+//! - That every block is drawn at its page's width: a rule across the
+//!   text, and a code block's tint, keep the width of the body their
+//!   paragraph was first laid out for, as the paragraph's lines don't.
 //! - Optimal page breaks: pages are filled first fit, which keeps breaks
 //!   before an edit where they were.
 
@@ -88,7 +128,8 @@ use text::{Decoration, Fonts};
 pub use story::PageStyle;
 
 /// Something to pour onto pages: a paragraph's lines, by height, and the
-/// space around it.
+/// space around it; the width they were set at; and the page it starts,
+/// if its paragraph starts one.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Block {
     /// Its lines' heights, top to bottom. There is at least one.
@@ -99,6 +140,12 @@ pub struct Block {
     pub space_after: i64,
     /// Whether it stays on the page where the next block starts.
     pub keep_with_next: bool,
+    /// The width of the body its lines were set for. On a page whose body
+    /// is another width, they're set again at that width.
+    pub width: i64,
+    /// The page it starts, if it starts one: the next, or the next on a
+    /// side, in a page style, numbered from a number.
+    pub page_break: Option<PageBreak>,
 }
 
 /// Lines of one block placed on a page.
@@ -106,28 +153,270 @@ pub struct Block {
 pub struct Piece {
     /// The block's index.
     pub block: usize,
-    /// Which of its lines.
+    /// Which of its lines, as they're set for the pages it's on.
     pub lines: Range<usize>,
     /// Where the first of them starts, down from the top of the page's body.
     pub y: i64,
 }
+
+/// A page break before a block, as its paragraph's style or the paragraph
+/// itself says.
+pub use story::{PageBreak, Side};
 
 /// The fewest lines of a paragraph left at the foot of a page.
 pub const ORPHANS: usize = 2;
 /// The fewest lines of a paragraph carried to the top of a page.
 pub const WIDOWS: usize = 2;
 
-/// `blocks` poured into pages whose bodies are `height` tall: each page's
-/// pieces, top to bottom. There is always at least one page.
-pub fn paginate(height: i64, blocks: &[Block]) -> Vec<Vec<Piece>> {
-    let mut pages: Vec<Vec<Piece>> = vec![Vec::new()];
+/// A page style as pouring takes it: the size of its pages' bodies, which
+/// lines are set to and stack in, and the page style that follows it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Frame {
+    /// The body's width.
+    pub width: i64,
+    /// The body's height.
+    pub height: i64,
+    /// The page style the page after one of its pages takes, unless a
+    /// break names another: by its place in the chain's frames.
+    pub next: usize,
+}
+
+/// The page styles a story is poured into: each one's frame, the one the
+/// first page takes, and whether breaks start pages, as they do on pages
+/// and don't in a draft's one long column.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Chain {
+    /// The page styles' frames, by their places in the stylesheet's
+    /// pages. There's at least one.
+    pub frames: Vec<Frame>,
+    /// The frame the first page takes.
+    pub first: usize,
+    /// Whether a block's page break starts a page.
+    pub breaks: bool,
+}
+
+impl Chain {
+    /// `sheet`'s page styles, each followed by the one it names, from the
+    /// first; breaks start pages.
+    pub fn of(sheet: &StyleSheet) -> Chain {
+        Chain {
+            frames: sheet
+                .pages
+                .iter()
+                .map(|p| Frame {
+                    width: p.body_width(),
+                    height: p.body_height(),
+                    next: p.next,
+                })
+                .collect(),
+            first: 0,
+            breaks: true,
+        }
+    }
+
+    /// A draft's column, `width` wide: one page as tall as it needs, on
+    /// which breaks start nothing.
+    pub fn column(width: i64) -> Chain {
+        Chain {
+            frames: vec![Frame {
+                width,
+                height: i64::MAX / 8,
+                next: 0,
+            }],
+            first: 0,
+            breaks: false,
+        }
+    }
+
+    /// Frame `k`, or the first where there's no such frame.
+    pub fn frame(&self, k: usize) -> Frame {
+        self.frames
+            .get(k)
+            .or(self.frames.first())
+            .copied()
+            .unwrap_or(Frame {
+                width: i64::MAX / 8,
+                height: i64::MAX / 8,
+                next: 0,
+            })
+    }
+}
+
+/// How a block's lines are set: from each line in it on, at a width, the
+/// first from line 0, each line set at the width of the last before it.
+pub type Widths = Vec<(usize, i64)>;
+
+/// What pouring asks of a block that lands on a page of another width
+/// than it was set for: its lines' heights as a [`Widths`] sets them
+/// ([`paginate`]'s `set`).
+pub type SetLines<'a> = dyn FnMut(usize, &[(usize, i64)]) -> Vec<i64> + 'a;
+
+/// A unit of a story's paragraphs set again for a page of another width
+/// than it was laid out for, as it was laid out: its block and paragraphs,
+/// to put back before it's poured again.
+#[derive(Clone, Debug)]
+pub struct Reset {
+    /// The unit, by its index among the [`units`].
+    pub unit: usize,
+    /// Its block as it was.
+    pub block: Block,
+    /// Its paragraphs as they were.
+    pub paragraphs: Vec<ParagraphLayout>,
+}
+
+/// Where pouring a page starts: what it needs to go on from there, the
+/// page's style and number aside.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Start {
+    /// The block it starts with, or, for a page holding none, as a blank
+    /// one, the block the page after it starts with.
+    pub block: usize,
+    /// That block's first line on it.
+    pub line: usize,
+    /// Where it starts partway through a block, how the block's lines
+    /// were set before it: from each line on, at a width (as
+    /// [`paginate`]'s `set` takes them). Empty where it starts a block.
+    pub set: Widths,
+}
+
+/// A page as pouring filled it: its page style, its number, whether it's
+/// a blank page put in so a start falls on its side, where its pouring
+/// started, and the pieces it holds, top to bottom.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Filled {
+    /// Its page style, by its place in the chain's frames.
+    pub style: usize,
+    /// Its number, as counted from 1 and as breaks restart it: odd on the
+    /// right (story::right_hand).
+    pub number: i64,
+    /// Whether it's a blank page, which shows nothing.
+    pub blank: bool,
+    /// Where its pouring started.
+    pub start: Start,
+    /// Its pieces.
+    pub pieces: Vec<Piece>,
+}
+
+impl Filled {
+    /// A page of `style` numbered `number`, empty, starting at `start`.
+    fn empty(style: usize, number: i64, blank: bool, start: Start) -> Filled {
+        Filled {
+            style,
+            number,
+            blank,
+            start,
+            pieces: Vec::new(),
+        }
+    }
+}
+
+/// Opens the page after `pages`' last, starting at `start`, as the chain
+/// gives it, or as `page_break` says: its page style the one the page
+/// before names to follow it, or the break's; its number one on, or the
+/// break's. Where a break wants a side the number doesn't give it, a blank
+/// page goes first, the chain's, numbered so (project owner, 2026-10-31,
+/// review 65vs1375).
+fn open(pages: &mut Vec<Filled>, chain: &Chain, page_break: Option<&PageBreak>, start: Start) {
+    let (mut style, mut number) = match pages.last() {
+        Some(p) => (chain.frame(p.style).next, p.number.saturating_add(1)),
+        None => (chain.first, 1),
+    };
+    if let Some(b) = page_break {
+        number = b.number.unwrap_or(number);
+        let wrong = match b.side {
+            Side::Next => false,
+            Side::Right => !story::right_hand(number),
+            Side::Left => story::right_hand(number),
+        };
+        if wrong {
+            pages.push(Filled::empty(style, number, true, start.clone()));
+            style = chain.frame(style).next;
+            number = number.saturating_add(1);
+        }
+        style = b.style.filter(|&s| s < chain.frames.len()).unwrap_or(style);
+    }
+    pages.push(Filled::empty(style, number, false, start));
+}
+
+/// `blocks` poured into pages of `chain`'s page styles, top to bottom:
+/// each page's style, number and pieces. There is always at least one
+/// page.
+///
+/// - Each page's body is its style's, along the chain: the page after one
+///   takes the style it names, unless a break names another.
+/// - A block whose paragraph starts a page, where the chain keeps breaks,
+///   ends the page before it and starts the next, as its break says; a
+///   block that keeps with the next never keeps with one that does, so a
+///   heading never jumps a break.
+/// - Lines are set for the body they're on: a block starting on a page
+///   whose body is wider or narrower than it was set for is set again at
+///   that width, and one crossing onto such a page is set again from
+///   that page's first line (project owner, 2026-11-01, review
+///   dkvf0b3a). `set(block, set)` gives a block's lines' heights as `set`
+///   says, from each line in it on at its width, the lines before the
+///   first kept as they were, and at least one more; it's asked only for
+///   blocks that land on another width.
+pub fn paginate(chain: &Chain, blocks: &[Block], set: &mut SetLines<'_>) -> Vec<Filled> {
+    let mut pages: Vec<Filled> = Vec::new();
+    open(&mut pages, chain, None, Start::default());
     let mut y = 0;
     let mut b = 0;
     let mut first = 0;
+    // The block whose break started the page it's on, so it starts one
+    // once, however often it's looked at.
+    let mut broke: Option<usize> = None;
+    // The block being poured, how its lines are set, and its lines so set.
+    let mut setting: (usize, Widths, std::borrow::Cow<'_, [i64]>) =
+        (usize::MAX, Vec::new(), std::borrow::Cow::Borrowed(&[]));
     while let Some(block) = blocks.get(b) {
-        let n = block.lines.len();
+        // A block that starts a page: it ends the page before it, or, at
+        // a page's top already, makes that the page its break says.
+        if first == 0
+            && chain.breaks
+            && broke != Some(b)
+            && let Some(page_break) = &block.page_break
+        {
+            broke = Some(b);
+            let start = Start {
+                block: b,
+                line: 0,
+                set: Vec::new(),
+            };
+            if pages
+                .last()
+                .is_some_and(|p| p.pieces.is_empty() && !p.blank)
+            {
+                pages.pop();
+            }
+            open(&mut pages, chain, Some(page_break), start);
+            y = 0;
+            continue;
+        }
+        let frame = chain.frame(pages.last().expect("a page").style);
+        // Its lines, as set for this page's body: set again where they
+        // were set for another width, from its start or from this page's
+        // first line.
+        if first == 0 {
+            if setting.0 != b || setting.1 != [(0, frame.width)] {
+                let lines = if block.width == frame.width {
+                    std::borrow::Cow::Borrowed(block.lines.as_slice())
+                } else {
+                    std::borrow::Cow::Owned(set(b, &[(0, frame.width)]))
+                };
+                setting = (b, vec![(0, frame.width)], lines);
+            }
+        } else if setting.1.last().is_some_and(|&(_, w)| w != frame.width) {
+            let mut how = setting.1.clone();
+            how.push((first, frame.width));
+            let lines = set(b, &how);
+            if lines.len() > first {
+                setting = (b, how, std::borrow::Cow::Owned(lines));
+            }
+        }
+        let lines: &[i64] = &setting.2;
+        let n = lines.len();
         let page = pages.last_mut().expect("a page");
-        let at_top = page.is_empty();
+        let at_top = page.pieces.is_empty();
         let before = if first == 0 && !at_top {
             block.space_before
         } else {
@@ -137,8 +426,8 @@ pub fn paginate(height: i64, blocks: &[Block]) -> Vec<Vec<Piece>> {
         // The lines that fit, and how many to take of them.
         let mut fit = 0;
         let mut height_of = before;
-        while first + fit < n && y + height_of + block.lines[first + fit] <= height {
-            height_of += block.lines[first + fit];
+        while first + fit < n && y + height_of + lines[first + fit] <= frame.height {
+            height_of += lines[first + fit];
             fit += 1;
         }
         let left = n - first;
@@ -151,10 +440,17 @@ pub fn paginate(height: i64, blocks: &[Block]) -> Vec<Vec<Piece>> {
                 take = 0;
             }
         } else if block.keep_with_next && !at_top {
-            // All of it fits: does the start of the next block, too?
-            if let Some(next) = blocks.get(b + 1) {
-                let start: i64 = next.lines.iter().take(ORPHANS).sum();
-                if y + height_of + block.space_after + next.space_before + start > height {
+            // All of it fits: does the start of the next block, too? Not
+            // one that starts a page of its own.
+            if let Some(next) = blocks.get(b + 1)
+                && !(chain.breaks && next.page_break.is_some())
+            {
+                let start: i64 = if next.width == frame.width {
+                    next.lines.iter().take(ORPHANS).sum()
+                } else {
+                    set(b + 1, &[(0, frame.width)]).iter().take(ORPHANS).sum()
+                };
+                if y + height_of + block.space_after + next.space_before + start > frame.height {
                     take = 0;
                 }
             }
@@ -163,17 +459,20 @@ pub fn paginate(height: i64, blocks: &[Block]) -> Vec<Vec<Piece>> {
         if take == 0 && !at_top {
             // This block starts on the next page, and so do the blocks at
             // the foot of this one that keep with it, unless one of them
-            // already starts this page.
+            // already starts this page. Each ends on this page, as the
+            // block after it starts here: one that starts here too is
+            // whole on it.
             let mut restart = b;
-            while page.len() > 1 {
-                let last = page.last().expect("a piece");
+            while page.pieces.len() > 1 {
+                let last = page.pieces.last().expect("a piece");
                 let kept = &blocks[last.block];
                 if last.block + 1 == restart
                     && kept.keep_with_next
-                    && last.lines == (0..kept.lines.len())
+                    && !(chain.breaks && blocks[restart].page_break.is_some())
+                    && last.lines.start == 0
                 {
                     restart = last.block;
-                    page.pop();
+                    page.pieces.pop();
                 } else {
                     break;
                 }
@@ -182,7 +481,16 @@ pub fn paginate(height: i64, blocks: &[Block]) -> Vec<Vec<Piece>> {
                 first = 0;
             }
             b = restart;
-            pages.push(Vec::new());
+            open(
+                &mut pages,
+                chain,
+                None,
+                Start {
+                    block: b,
+                    line: 0,
+                    set: Vec::new(),
+                },
+            );
             y = 0;
             continue;
         }
@@ -190,8 +498,8 @@ pub fn paginate(height: i64, blocks: &[Block]) -> Vec<Vec<Piece>> {
         // nothing, the page takes what fits, and at least one line, however
         // tall.
         let take = if take == 0 { fit.max(1) } else { take }.min(left);
-        let lines_height: i64 = block.lines[first..first + take].iter().sum();
-        page.push(Piece {
+        let lines_height: i64 = lines[first..first + take].iter().sum();
+        page.pieces.push(Piece {
             block: b,
             lines: first..first + take,
             y: y + before,
@@ -203,7 +511,12 @@ pub fn paginate(height: i64, blocks: &[Block]) -> Vec<Vec<Piece>> {
             b += 1;
             first = 0;
         } else {
-            pages.push(Vec::new());
+            let start = Start {
+                block: b,
+                line: first,
+                set: setting.1.clone(),
+            };
+            open(&mut pages, chain, None, start);
             y = 0;
         }
     }
@@ -287,15 +600,22 @@ pub fn block(
     // table's, it adds to the space its blocks have themselves.
     let quote = |edge: bool| if edge { look.quote_space } else { 0 };
     if unit.is_empty() {
-        // A rule: its hairline, and room around it.
+        // A rule: its hairline, and room around it, in the body of the
+        // paragraph it goes with.
         let space = look.rule_space;
         let (above, below) = rule_at(paragraphs, units, u)
             .map_or((false, false), |r| (r.quote_above, r.quote_below));
+        let width = paragraphs
+            .get(unit.start)
+            .or(paragraphs.last())
+            .map_or(0, |p| p.place.body);
         return Block {
             lines: vec![look.hairline.max(1)],
             space_before: space + quote(above),
             space_after: space + quote(below),
             keep_with_next: false,
+            width,
+            page_break: None,
         };
     }
     let cells = &paragraphs[unit.clone()];
@@ -308,6 +628,8 @@ pub fn block(
             space_before: p.space_before + above,
             space_after: p.space_after + below,
             keep_with_next: p.keep_with_next,
+            width: p.place.body,
+            page_break: p.page_break,
         },
         Some(cell) => {
             let space = look.table_space;
@@ -317,9 +639,222 @@ pub fn block(
                 space_before: if cell.index == 0 { space } else { 0 } + above,
                 space_after: if cell.last { space } else { 0 } + below,
                 keep_with_next: cell.index == 0 && !cell.last,
+                width: p.place.body,
+                page_break: None,
             }
         }
     }
+}
+
+/// Lays out again, at other widths, the units of a story's paragraphs
+/// that pouring puts on pages whose bodies are wider or narrower than
+/// they were laid out for (project owner, 2026-11-01, review dkvf0b3a):
+/// a unit starting on such a page at that width, a paragraph crossing
+/// onto one from that page's first line. What it lays out it keeps, by
+/// the unit and how it's set, for pouring to ask again; a block that
+/// lands on its own width is never asked about.
+pub struct Setter<'a> {
+    document: &'a Document,
+    sheet: &'a StyleSheet,
+    fonts: &'a Fonts,
+    hyphenation: &'a text::Hyphenation,
+    /// The story's places at each width asked for.
+    flows: HashMap<i64, Vec<story::Entry>>,
+    /// What each unit was set as, by the unit and how: its paragraphs.
+    made: HashMap<(usize, Widths), Vec<ParagraphLayout>>,
+}
+
+impl<'a> Setter<'a> {
+    /// A setter of `document`'s story in `sheet`, laid out in `fonts`,
+    /// hyphenated by `hyphenation`, as its paragraphs were.
+    pub fn new(
+        document: &'a Document,
+        sheet: &'a StyleSheet,
+        fonts: &'a Fonts,
+        hyphenation: &'a text::Hyphenation,
+    ) -> Setter<'a> {
+        Setter {
+            document,
+            sheet,
+            fonts,
+            hyphenation,
+            flows: HashMap::new(),
+            made: HashMap::new(),
+        }
+    }
+
+    /// Unit `u` of `units`, the [`units`] of `paragraphs`, set as `set`
+    /// says: from each line in it on, at its width; the first from 0. Its
+    /// paragraphs, laid out so, as a table's row's cells, a paragraph's
+    /// lines spliced, or a rule's paragraph as it was.
+    fn unit(
+        &mut self,
+        paragraphs: &[ParagraphLayout],
+        units: &[Range<usize>],
+        u: usize,
+        set: &[(usize, i64)],
+    ) -> &[ParagraphLayout] {
+        let key = (u, set.to_vec());
+        if !self.made.contains_key(&key) {
+            let made = self.lay_out(paragraphs, &units[u], set);
+            self.made.insert(key.clone(), made);
+        }
+        &self.made[&key]
+    }
+
+    /// The paragraphs of `unit` laid out as `set` says.
+    fn lay_out(
+        &mut self,
+        paragraphs: &[ParagraphLayout],
+        unit: &Range<usize>,
+        set: &[(usize, i64)],
+    ) -> Vec<ParagraphLayout> {
+        let (document, sheet, fonts, hyphenation) =
+            (self.document, self.sheet, self.fonts, self.hyphenation);
+        let mut out: Vec<ParagraphLayout> = Vec::with_capacity(unit.len());
+        for k in unit.clone() {
+            let original = &paragraphs[k];
+            let mut laid: Option<ParagraphLayout> = None;
+            for &(line, width) in set {
+                let entries = self
+                    .flows
+                    .entry(width)
+                    .or_insert_with(|| story::flow(document, sheet, width).entries);
+                let Some(entry) = entries.get(k).filter(|e| e.id == original.id) else {
+                    continue;
+                };
+                let mut place = entry.place.clone();
+                // Rules go with the paragraph after them, as they were laid
+                // out, on the page that's theirs.
+                place.rules = original.place.rules.clone();
+                place.rules_after = original.place.rules_after.clone();
+                laid = Some(match laid {
+                    None => {
+                        story::lay_out_at(document, original.id, &place, sheet, fonts, hyphenation)
+                    }
+                    Some(mut before) => {
+                        let from = before
+                            .layout
+                            .lines
+                            .get(line)
+                            .map_or(usize::MAX, |l| l.range.start);
+                        let rest = story::lay_out_from(
+                            document,
+                            original.id,
+                            &place,
+                            sheet,
+                            fonts,
+                            hyphenation,
+                            from,
+                        );
+                        if rest.layout.lines.first().map(|l| l.range.start) == Some(from) {
+                            before.splice(line, rest);
+                        }
+                        before
+                    }
+                });
+            }
+            out.push(laid.unwrap_or_else(|| original.clone()));
+        }
+        out
+    }
+
+    /// The lines of unit `u` of `units`, the [`units`] of `paragraphs`, as
+    /// `set` sets them, by height: as [`paginate`]'s `set` asks.
+    pub fn lines(
+        &mut self,
+        paragraphs: &[ParagraphLayout],
+        units: &[Range<usize>],
+        u: usize,
+        set: &[(usize, i64)],
+    ) -> Vec<i64> {
+        if units[u].is_empty() {
+            // A rule is as tall at any width.
+            return vec![self.sheet.blocks.hairline.max(1)];
+        }
+        let look = &self.sheet.blocks;
+        let laid = self.unit(paragraphs, units, u, set).to_vec();
+        block(&laid, std::slice::from_ref(&(0..laid.len())), 0, look).lines
+    }
+
+    /// `paragraphs` and their `blocks` as `pages` poured them: each unit
+    /// of `units` that's on a page of another width than it was laid out
+    /// for set as it is there, page by page, as pouring set it. Returns
+    /// each unit so set, with its block and its paragraphs as they were,
+    /// so they can be put back.
+    pub fn settle(
+        &mut self,
+        chain: &Chain,
+        pages: &[Filled],
+        paragraphs: &mut [ParagraphLayout],
+        units: &[Range<usize>],
+        blocks: &mut [Block],
+    ) -> Vec<Reset> {
+        // How each unit's lines are set on the pages it's on.
+        let mut sets: Vec<(usize, Widths)> = Vec::new();
+        for page in pages {
+            let width = chain.frame(page.style).width;
+            for piece in &page.pieces {
+                match sets.last_mut() {
+                    Some((u, set)) if *u == piece.block => {
+                        if set.last().is_some_and(|&(_, w)| w != width) {
+                            set.push((piece.lines.start, width));
+                        }
+                    }
+                    _ => sets.push((piece.block, vec![(0, width)])),
+                }
+            }
+        }
+        let mut out = Vec::new();
+        for (u, set) in sets {
+            if set == [(0, blocks[u].width)] || units[u].is_empty() {
+                continue;
+            }
+            let laid = self.unit(paragraphs, units, u, &set).to_vec();
+            let unit = units[u].clone();
+            let whole = 0..laid.len();
+            let units_of = std::slice::from_ref(&whole);
+            let mut block = block(&laid, units_of, 0, &self.sheet.blocks);
+            // It stays the block it was, but for its lines.
+            block.width = blocks[u].width;
+            let was = paragraphs[unit.clone()].to_vec();
+            paragraphs[unit].clone_from_slice(&laid);
+            out.push(Reset {
+                unit: u,
+                block: std::mem::replace(&mut blocks[u], block),
+                paragraphs: was,
+            });
+        }
+        out
+    }
+}
+
+/// `paragraphs`, laid out in `document`'s story in `sheet`, and their
+/// `blocks`, poured into pages of `sheet`'s page styles along `chain`:
+/// those that fall on a page of another width than they were laid out for
+/// are set again there, and `paragraphs` and `blocks` hold them as
+/// they're poured. Returns the pages, and each unit set again with its
+/// block and paragraphs as they were, to put back before pouring again.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "a story, laid out, and its pages"
+)]
+pub fn pour(
+    document: &Document,
+    sheet: &StyleSheet,
+    fonts: &Fonts,
+    hyphenation: &text::Hyphenation,
+    chain: &Chain,
+    paragraphs: &mut [ParagraphLayout],
+    units: &[Range<usize>],
+    blocks: &mut [Block],
+) -> (Vec<Filled>, Vec<Reset>) {
+    let mut setter = Setter::new(document, sheet, fonts, hyphenation);
+    let pages = paginate(chain, blocks, &mut |u, set| {
+        setter.lines(paragraphs, units, u, set)
+    });
+    let was = setter.settle(chain, &pages, paragraphs, units, blocks);
+    (pages, was)
 }
 
 /// Where each laid-out paragraph's text, and its list item's marker,
@@ -650,14 +1185,37 @@ pub fn paint_page(
     back
 }
 
+/// Page `n` of `pages`, as it's printed, in `styles`, the sheet's: its
+/// number in its style's numbering.
+pub fn label(styles: &[PageStyle], pages: &[Filled], n: usize) -> String {
+    let page = &pages[n];
+    page_style(styles, page.style).number(page.number)
+}
+
+/// The page style `k` of `styles`, or the first, or A4.
+fn page_style(styles: &[PageStyle], k: usize) -> PageStyle {
+    styles
+        .get(k)
+        .or(styles.first())
+        .copied()
+        .unwrap_or_else(|| {
+            let mm = text::units::MILLIMETRE;
+            PageStyle::new(210 * mm, 297 * mm, 0, 0, 0, 0)
+        })
+}
+
 /// `pages` of `paragraphs`, as [`paginate`] poured their [`blocks`],
-/// drawn on white pages of `style`, with blocks looking as `look` says,
-/// and the pictures their text shows.
+/// drawn on white pages of their styles among `styles`, the sheet's: each
+/// its style's size, its body within its margins, mirrored on a
+/// left-hand page where its style mirrors them, and labelled with its
+/// number as its style writes numbers, for a PDF reader to show. A blank
+/// page shows nothing. Blocks look as `look` says, and pictures are drawn
+/// where their text shows them.
 pub fn draw(
-    style: &PageStyle,
+    styles: &[PageStyle],
     look: &story::Blocks,
     paragraphs: &[ParagraphLayout],
-    pages: &[Vec<Piece>],
+    pages: &[Filled],
     fonts: &Fonts,
     pictures: &Pictures,
 ) -> Vec<Page> {
@@ -666,8 +1224,22 @@ pub fn draw(
     let (_, sources) = tagged(paragraphs);
     pages
         .iter()
-        .map(|pieces| {
+        .map(|filled| {
+            let style = page_style(styles, filled.style);
             let mut page = Page::new(style.width, style.height);
+            page.label = Some(scene::PageLabel {
+                text: style.number(filled.number),
+                number: filled.number,
+                form: match style.numbers {
+                    story::Numbering::LowerRoman => scene::NumberForm::LowerRoman,
+                    story::Numbering::UpperRoman => scene::NumberForm::UpperRoman,
+                    story::Numbering::LowerAlpha => scene::NumberForm::LowerAlpha,
+                    story::Numbering::UpperAlpha => scene::NumberForm::UpperAlpha,
+                    story::Numbering::Decimal | story::Numbering::Bullet => {
+                        scene::NumberForm::Decimal
+                    }
+                },
+            });
             page.fill_background(Color::WHITE);
             page.items.extend(paint_page(
                 look,
@@ -677,8 +1249,8 @@ pub fn draw(
                     blocks: &blocks,
                     pictures,
                 },
-                pieces,
-                Point::new(style.left, style.top),
+                &filled.pieces,
+                Point::new(style.left_of(filled.number), style.top),
                 fonts,
                 Some(&sources),
             ));
@@ -763,30 +1335,46 @@ pub struct Pages {
     pub structure: Structure,
 }
 
-/// `document`'s story in automatic pages of `style`: laid out, poured and
-/// drawn, its pictures as the tint for those missing.
-pub fn automatic(
-    document: &Document,
-    sheet: &StyleSheet,
-    style: &PageStyle,
-    fonts: &Fonts,
-) -> Pages {
-    automatic_with(document, sheet, style, fonts, &Pictures::new())
+/// `document`'s story in automatic pages of its sheet's page styles:
+/// laid out, poured and drawn, its pictures as the tint for those
+/// missing.
+pub fn automatic(document: &Document, sheet: &StyleSheet, fonts: &Fonts) -> Pages {
+    automatic_with(document, sheet, fonts, &Pictures::new())
 }
 
-/// `document`'s story in automatic pages of `style`, as [`automatic`]
-/// draws it, with `pictures`.
+/// `document`'s story in automatic pages of its sheet's page styles, as
+/// [`automatic`] draws it, with `pictures`.
 pub fn automatic_with(
     document: &Document,
     sheet: &StyleSheet,
-    style: &PageStyle,
     fonts: &Fonts,
     pictures: &Pictures,
 ) -> Pages {
-    let paragraphs = story::lay_out(document, sheet, fonts, style.body_width());
-    let pages = paginate(style.body_height(), &blocks(&paragraphs, &sheet.blocks));
+    let hyphenation = text::Hyphenation::new();
+    let width = sheet.settled_page().body_width();
+    let mut paragraphs = story::lay_out(document, sheet, fonts, width);
+    let units = units(&paragraphs);
+    let mut blocks = blocks(&paragraphs, &sheet.blocks);
+    let chain = Chain::of(sheet);
+    let (pages, _) = pour(
+        document,
+        sheet,
+        fonts,
+        &hyphenation,
+        &chain,
+        &mut paragraphs,
+        &units,
+        &mut blocks,
+    );
     Pages {
-        pages: draw(style, &sheet.blocks, &paragraphs, &pages, fonts, pictures),
+        pages: draw(
+            &sheet.pages,
+            &sheet.blocks,
+            &paragraphs,
+            &pages,
+            fonts,
+            pictures,
+        ),
         structure: structure(&paragraphs),
     }
 }
@@ -795,12 +1383,17 @@ pub fn automatic_with(
 mod tests {
     use super::*;
 
+    /// The width the tests' blocks are set at, and their pages' bodies are.
+    const WIDTH: i64 = 100;
+
     fn para(lines: usize) -> Block {
         Block {
             lines: vec![10; lines],
             space_before: 0,
             space_after: 0,
             keep_with_next: false,
+            width: WIDTH,
+            page_break: None,
         }
     }
 
@@ -810,7 +1403,26 @@ mod tests {
             space_before: 5,
             space_after: 5,
             keep_with_next: true,
+            ..para(1)
         }
+    }
+
+    /// `blocks` poured into pages of one style, whose bodies are `height`
+    /// tall: each page's pieces.
+    fn paginate(height: i64, blocks: &[Block]) -> Vec<Vec<Piece>> {
+        let chain = Chain {
+            frames: vec![Frame {
+                width: WIDTH,
+                height,
+                next: 0,
+            }],
+            first: 0,
+            breaks: true,
+        };
+        super::paginate(&chain, blocks, &mut |_, _| panic!("set at its width"))
+            .into_iter()
+            .map(|p| p.pieces)
+            .collect()
     }
 
     /// Each page's pieces as (block, first line, end line, y).
@@ -912,5 +1524,195 @@ mod tests {
             shape(&pages),
             [vec![(0, 0, 2, 0)], vec![(1, 0, 1, 0)], vec![(2, 0, 1, 0)]]
         );
+    }
+
+    /// A block that starts a page, as its break says.
+    fn breaking(lines: usize, side: Side, style: Option<usize>, number: Option<i64>) -> Block {
+        Block {
+            page_break: Some(PageBreak {
+                side,
+                style,
+                number,
+            }),
+            ..para(lines)
+        }
+    }
+
+    /// `frames`, as (width, height, next), from the first.
+    fn chain(frames: &[(i64, i64, usize)]) -> Chain {
+        Chain {
+            frames: frames
+                .iter()
+                .map(|&(width, height, next)| Frame {
+                    width,
+                    height,
+                    next,
+                })
+                .collect(),
+            first: 0,
+            breaks: true,
+        }
+    }
+
+    /// The pieces of a page: their blocks and lines.
+    type Lines = Vec<(usize, usize, usize)>;
+
+    /// Each page's style, number, whether it's blank, and its pieces.
+    fn pages_of(pages: &[Filled]) -> Vec<(usize, i64, bool, Lines)> {
+        pages
+            .iter()
+            .map(|p| {
+                (
+                    p.style,
+                    p.number,
+                    p.blank,
+                    p.pieces
+                        .iter()
+                        .map(|q| (q.block, q.lines.start, q.lines.end))
+                        .collect(),
+                )
+            })
+            .collect()
+    }
+
+    /// Pages of one width: nothing is set again.
+    fn one_width(_: usize, _: &[(usize, i64)]) -> Vec<i64> {
+        panic!("every page is one width")
+    }
+
+    #[test]
+    fn a_forced_break_ends_the_page() {
+        let blocks = [para(2), breaking(2, Side::Next, None, None)];
+        assert_eq!(
+            shape(&paginate(100, &blocks)),
+            [vec![(0, 0, 2, 0)], vec![(1, 0, 2, 0)]]
+        );
+        // At a page's top already, it starts no other: its page is the one
+        // it's at the top of.
+        let blocks = [para(10), breaking(2, Side::Next, None, None)];
+        assert_eq!(
+            shape(&paginate(100, &blocks)),
+            [vec![(0, 0, 10, 0)], vec![(1, 0, 2, 0)]]
+        );
+        // The first paragraph's break starts the first page.
+        let blocks = [breaking(2, Side::Next, None, None)];
+        assert_eq!(shape(&paginate(100, &blocks)), [vec![(0, 0, 2, 0)]]);
+    }
+
+    #[test]
+    fn a_heading_never_jumps_a_break() {
+        // Six lines used of ten; the heading fits, but the paragraph after
+        // it wouldn't. It starts a page, so the heading stays.
+        let blocks = [para(6), heading(), breaking(4, Side::Next, None, None)];
+        assert_eq!(
+            shape(&paginate(100, &blocks)),
+            [vec![(0, 0, 6, 0), (1, 0, 1, 65)], vec![(2, 0, 4, 0)]]
+        );
+    }
+
+    #[test]
+    fn a_right_hand_start_has_a_blank_page_before_it_where_it_would_fall_left() {
+        let one = chain(&[(WIDTH, 100, 0)]);
+        // Page 2 would be a left-hand page: a blank one, numbered, goes
+        // before the start, on page 3.
+        let blocks = [para(2), breaking(2, Side::Right, None, None)];
+        assert_eq!(
+            pages_of(&super::paginate(&one, &blocks, &mut one_width)),
+            [
+                (0, 1, false, vec![(0, 0, 2)]),
+                (0, 2, true, vec![]),
+                (0, 3, false, vec![(1, 0, 2)]),
+            ]
+        );
+        // A left-hand start after page 1 needs none.
+        let blocks = [para(2), breaking(2, Side::Left, None, None)];
+        assert_eq!(
+            pages_of(&super::paginate(&one, &blocks, &mut one_width)),
+            [
+                (0, 1, false, vec![(0, 0, 2)]),
+                (0, 2, false, vec![(1, 0, 2)]),
+            ]
+        );
+        // Sides go by number: restarted at 1, a right-hand start needs no
+        // blank page, and restarted at 2, it has one numbered 2.
+        let blocks = [para(2), breaking(2, Side::Right, None, Some(1))];
+        assert_eq!(
+            pages_of(&super::paginate(&one, &blocks, &mut one_width)),
+            [
+                (0, 1, false, vec![(0, 0, 2)]),
+                (0, 1, false, vec![(1, 0, 2)]),
+            ]
+        );
+        let blocks = [para(2), breaking(2, Side::Right, None, Some(2))];
+        assert_eq!(
+            pages_of(&super::paginate(&one, &blocks, &mut one_width)),
+            [
+                (0, 1, false, vec![(0, 0, 2)]),
+                (0, 2, true, vec![]),
+                (0, 3, false, vec![(1, 0, 2)]),
+            ]
+        );
+    }
+
+    #[test]
+    fn pages_follow_the_chain_and_breaks_name_their_styles() {
+        // A title page followed by front matter, which follows itself; a
+        // chapter opening, which chapter pages follow.
+        let book = chain(&[
+            (WIDTH, 30, 1),
+            (WIDTH, 30, 1),
+            (WIDTH, 30, 3),
+            (WIDTH, 30, 3),
+        ]);
+        let blocks = [para(3), para(5), breaking(5, Side::Right, Some(2), Some(1))];
+        assert_eq!(
+            pages_of(&super::paginate(&book, &blocks, &mut one_width)),
+            [
+                (0, 1, false, vec![(0, 0, 3)]),
+                (1, 2, false, vec![(1, 0, 3)]),
+                (1, 3, false, vec![(1, 3, 5)]),
+                (2, 1, false, vec![(2, 0, 3)]),
+                (3, 2, false, vec![(2, 3, 5)]),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_paragraph_crossing_onto_a_narrower_page_is_set_again_from_its_first_line() {
+        // A first page twice as wide as the pages after it: a paragraph
+        // of 12 lines there is 24 on them, so what's left after its first
+        // three lines, nine, is set again as eighteen.
+        let frames = chain(&[(200, 30, 1), (100, 30, 1)]);
+        let wide = Block {
+            width: 200,
+            ..para(12)
+        };
+        let mut asked = Vec::new();
+        let pages = super::paginate(&frames, &[wide], &mut |b, set| {
+            asked.push((b, set.to_vec()));
+            let lines = match set.get(1) {
+                Some(&(from, _)) => from + (12 - from) * 2,
+                None if set[0].1 == 200 => 12,
+                None => 24,
+            };
+            vec![10; lines]
+        });
+        assert_eq!(asked, [(0, vec![(0, 200), (3, 100)])]);
+        assert_eq!(
+            pages_of(&pages)
+                .into_iter()
+                .map(|p| p.3)
+                .collect::<Vec<_>>(),
+            [
+                vec![(0, 0, 3)],
+                vec![(0, 3, 6)],
+                vec![(0, 6, 9)],
+                vec![(0, 9, 12)],
+                vec![(0, 12, 15)],
+                vec![(0, 15, 18)],
+                vec![(0, 18, 21)],
+            ]
+        );
+        assert_eq!(pages[3].start.set, [(0, 200), (3, 100)]);
     }
 }

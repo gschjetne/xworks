@@ -98,6 +98,10 @@ pub struct Place {
     /// The rules after it, if it's the story's last paragraph and rules
     /// end the story.
     pub rules_after: Vec<Rule>,
+    /// How wide the body is that it's placed in: a page's, between its
+    /// margins, or a draft's column. Its lines are set to fit it, so a
+    /// layout kept for its place is kept for the width it was set at.
+    pub body: i64,
 }
 
 impl Place {
@@ -106,6 +110,7 @@ impl Place {
     pub fn top(width: i64) -> Place {
         Place {
             width,
+            body: width,
             ..Place::default()
         }
     }

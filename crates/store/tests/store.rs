@@ -52,8 +52,7 @@ fn fonts() -> &'static Fonts {
 fn renders(document: &Document) -> Vec<Vec<u8>> {
     let program = story::StyleSheet::from_spec(&neutral());
     let sheet = story::StyleSheet::of(document, &program);
-    let style = sheet.page;
-    canvas::automatic(document, &sheet, &style, fonts())
+    canvas::automatic(document, &sheet, fonts())
         .pages
         .iter()
         .map(|page| render_cpu::render(page, 36.0, render_cpu::Level::Portable).pixels)

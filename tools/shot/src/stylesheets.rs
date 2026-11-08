@@ -16,7 +16,7 @@ pub(crate) fn stylesheet_pages(name: &str) -> canvas::Pages {
     let document = story::build(&sheet_spec, &blocks);
     let program = story::StyleSheet::from_spec(&stylesheet("neutral"));
     let resolved = story::StyleSheet::of(&document, &program);
-    canvas::automatic(&document, &resolved, &resolved.page, fonts())
+    canvas::automatic(&document, &resolved, fonts())
 }
 
 /// The sample's first two pages in stylesheet `name`, side by side.

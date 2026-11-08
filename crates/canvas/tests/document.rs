@@ -27,7 +27,7 @@ fn neutral() -> story::SheetSpec {
 /// Neutral resolved, as a document made in it has it, and its page.
 fn styles() -> (StyleSheet, PageStyle) {
     let sheet = StyleSheet::from_spec(&neutral());
-    let page = sheet.page;
+    let page = sheet.page();
     (sheet, page)
 }
 
@@ -65,15 +65,19 @@ fn breaks(document: &Document) -> Vec<Vec<Piece>> {
     let (sheet, page) = styles();
     let paragraphs = story::lay_out(document, &sheet, fonts(), page.body_width());
     canvas::paginate(
-        page.body_height(),
+        &canvas::Chain::of(&sheet),
         &canvas::blocks(&paragraphs, &sheet.blocks),
+        &mut |_, _| panic!("Neutral's pages are one width"),
     )
+    .into_iter()
+    .map(|p| p.pieces)
+    .collect()
 }
 
 #[test]
 fn the_sample_fills_pages_within_their_margins() {
     let (sheet, style) = styles();
-    let pages = canvas::automatic(&long_sample(), &sheet, &style, fonts()).pages;
+    let pages = canvas::automatic(&long_sample(), &sheet, fonts()).pages;
     assert!(pages.len() >= 3, "{} pages", pages.len());
     for (n, page) in pages.iter().enumerate() {
         assert_eq!((page.width, page.height), (style.width, style.height));
@@ -160,7 +164,7 @@ fn blocks_document() -> Document {
 fn blocks_draw_within_the_margins_and_point_into_the_structure() {
     use scene::Role;
     let (sheet, style) = styles();
-    let pages = canvas::automatic(&blocks_document(), &sheet, &style, fonts());
+    let pages = canvas::automatic(&blocks_document(), &sheet, fonts());
     let roles = &pages.structure.blocks;
     for role in [
         Role::List { ordered: false },
@@ -267,9 +271,9 @@ fn a_quote_has_its_sheets_space_above_and_below() {
     let poured = |spec: &story::SheetSpec| {
         let document = story::build(spec, &story);
         let sheet = StyleSheet::from_spec(spec);
-        let laid = story::lay_out(&document, &sheet, fonts(), sheet.page.body_width());
+        let laid = story::lay_out(&document, &sheet, fonts(), sheet.page().body_width());
         let blocks = canvas::blocks(&laid, &sheet.blocks);
-        let pages = canvas::automatic(&document, &sheet, &sheet.page, fonts());
+        let pages = canvas::automatic(&document, &sheet, fonts());
         (blocks, pages)
     };
     let (plain, plain_pages) = poured(&neutral());
@@ -372,8 +376,8 @@ fn rules_are_hairlines_across_their_column() {
     }
     assert!(canvas::rule_at(&laid, &units, 0).is_none());
 
-    let pages = canvas::automatic(&with, &sheet, &style, fonts());
-    let plain = canvas::automatic(&without, &sheet, &style, fonts());
+    let pages = canvas::automatic(&with, &sheet, fonts());
+    let plain = canvas::automatic(&without, &sheet, fonts());
     assert_eq!(pages.structure, plain.structure, "rules aren't in it");
     let color = scene::Color::rgb(look.rule_color.0, look.rule_color.1, look.rule_color.2);
     let rules: Vec<scene::Rect> = pages.pages[0]
@@ -431,7 +435,7 @@ fn rules_are_hairlines_across_their_column() {
 #[test]
 fn struck_text_and_tasks_draw_their_lines_and_boxes() {
     use story::{BlockSpec, keys, props};
-    let (sheet, style) = styles();
+    let (sheet, _) = styles();
     let p = |text: &str| BlockSpec::Paragraph("Body".into(), vec![(text.into(), props(&[]))]);
     let mut document = story::build(
         &neutral(),
@@ -467,10 +471,9 @@ fn struck_text_and_tasks_draw_their_lines_and_boxes() {
     let plain = canvas::automatic(
         &story::build(&neutral(), &[p("Kept and struck")]),
         &sheet,
-        &style,
         fonts(),
     );
-    let pages = canvas::automatic(&document, &sheet, &style, fonts());
+    let pages = canvas::automatic(&document, &sheet, fonts());
     let fills = |pages: &canvas::Pages| {
         pages.pages[0]
             .items

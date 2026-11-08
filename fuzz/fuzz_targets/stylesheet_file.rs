@@ -24,7 +24,7 @@ fuzz_target!(|data: &[u8]| {
     let document = story::new_document(&spec);
     assert_eq!(document.sheet(), Some(doc::ObjectId(story::SHEET_AT)));
     let sheet = StyleSheet::from_spec(&spec);
-    assert!(sheet.page.body_width() > 0 && sheet.page.body_height() > 0);
+    assert!(sheet.page().body_width() > 0 && sheet.page().body_height() > 0);
     // Written back as a file, it reads as the same stylesheet, resolved.
     let written = SheetSpec::of(&document).expect("a document's stylesheet writes");
     let again = SheetSpec::parse(&written.write()).expect("what's written reads");
