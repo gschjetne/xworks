@@ -158,6 +158,9 @@ pub enum StyleKind {
     Tabs,
     /// A named part: how a list is marked and indented.
     List,
+    /// A named part: a series of notes, Footnotes or Endnotes, and how its
+    /// notes are numbered, placed and set; notes name theirs (M3's W4).
+    Notes,
 }
 
 impl StyleKind {
@@ -171,6 +174,7 @@ impl StyleKind {
             StyleKind::Colour => "colour",
             StyleKind::Tabs => "tab layout",
             StyleKind::List => "list definition",
+            StyleKind::Notes => "note series",
         }
     }
 
@@ -179,7 +183,11 @@ impl StyleKind {
     pub fn is_part(self) -> bool {
         matches!(
             self,
-            StyleKind::Face | StyleKind::Colour | StyleKind::Tabs | StyleKind::List
+            StyleKind::Face
+                | StyleKind::Colour
+                | StyleKind::Tabs
+                | StyleKind::List
+                | StyleKind::Notes
         )
     }
 }

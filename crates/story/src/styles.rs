@@ -997,6 +997,7 @@ impl StyleSheet {
                     values: CharValues::of_style(document, id),
                 }),
                 StyleKind::List => lists.push(list_style(id, name, role, &style.props)),
+                StyleKind::Notes => {}
                 StyleKind::Page => pages.extend(page_style(document, id)),
                 StyleKind::Face | StyleKind::Colour | StyleKind::Tabs => {
                     let inner = match style.kind {

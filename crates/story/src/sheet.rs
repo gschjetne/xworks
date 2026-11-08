@@ -1547,7 +1547,7 @@ impl SheetSpec {
                         })
                         .collect(),
                 }),
-                StyleKind::Page => {}
+                StyleKind::Page | StyleKind::Notes => {}
                 StyleKind::Paragraph | StyleKind::Character => {
                     let mut s = spec_values(document, props);
                     s.name = name;

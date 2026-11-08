@@ -67,6 +67,7 @@ fn new_name(kind: StyleKind) -> &'static str {
         StyleKind::Tabs => "New Tab Layout",
         StyleKind::List => "New List",
         StyleKind::Page => "New Page Style",
+        StyleKind::Notes => "New Note Series",
     }
 }
 
@@ -843,6 +844,8 @@ impl Editor {
                 StyleKind::Tabs => self.layout_screen(id, writable),
                 StyleKind::List => self.list_screen(id, writable),
                 StyleKind::Page => self.page_screen(id, writable),
+                // Not offered among the kinds yet.
+                StyleKind::Notes => Vec::new(),
             }),
         }
         InspectorTab {
