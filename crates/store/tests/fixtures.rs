@@ -248,6 +248,94 @@ fn m2s_file_opens_with_its_text_and_history() {
     assert!(doc::Document::from_snapshot(document.to_snapshot()).is_ok());
 }
 
+/// The file M3 wrote before W4, schema 3's last, opens with its own dump,
+/// whole: its stylesheet replaced and edited, its styles and parts, a
+/// rule, its blocks, its named versions and its history.
+#[test]
+fn m3s_file_opens_with_its_text_and_history() {
+    let path = copy("m3.xw", "m3");
+    let dump = store::dump(&path).expect("the file opens");
+    let expected = std::fs::read_to_string(fixture("m3.dump")).expect("the dump");
+    let (old_first, old_rest) = expected.split_once('\n').expect("a dump");
+    let (first, rest) = dump.split_once('\n').expect("a dump");
+    assert_eq!(old_first, "xworks schema 3");
+    assert_eq!(first, format!("xworks schema {}", store::SCHEMA));
+    assert_eq!(
+        rest, old_rest,
+        "the same document, log, versions and history"
+    );
+
+    let opened = Store::open(&path).expect("it opens");
+    let document = &opened.document;
+    // Its stylesheet came from Book, which replaced Neutral, and was
+    // edited after.
+    let sheet = document.stylesheet().expect("a stylesheet");
+    assert_eq!(sheet.props.get("origin"), Some(&Value::Text("Book".into())));
+    let styles = styled(document);
+    assert_eq!(
+        styles[3],
+        (
+            "Centred".to_string(),
+            "A centred paragraph, whose style was made from it.".to_string()
+        )
+    );
+    assert!(
+        styles
+            .iter()
+            .any(|(s, t)| s == "First Paragraph" && t.starts_with("Its first paragraph"))
+    );
+    assert!(document.subtree(document.root()).iter().any(|&id| {
+        document
+            .block(id)
+            .is_some_and(|b| b.kind == doc::Kind::Rule)
+    }));
+
+    // The named versions go back, one from each snapshot: the first in
+    // Neutral, as the document was made.
+    let versions = opened.store.versions().expect("versions");
+    assert_eq!(versions.len(), 2);
+    let first = opened
+        .store
+        .document_at(versions[0].seq)
+        .expect("a version");
+    assert_eq!(
+        first.stylesheet().and_then(|s| s.props.get("origin")),
+        Some(&Value::Text("Neutral".into()))
+    );
+    assert_eq!(styled(&first).len(), 2);
+    let second = opened
+        .store
+        .document_at(versions[1].seq)
+        .expect("a version");
+    assert!(
+        styled(&second)
+            .last()
+            .unwrap()
+            .1
+            .ends_with("the same history.")
+    );
+
+    // Undo and Redo pick up where it left them, all the way back to an
+    // empty document in Neutral.
+    let (mut document, mut history) = (opened.document.clone(), opened.history);
+    let before = styled(&document);
+    let redone = history
+        .redo(&mut document)
+        .expect("applies")
+        .expect("a redo")
+        .name
+        .clone();
+    assert_eq!(redone, "New Paragraph");
+    assert_eq!(styled(&document).len(), before.len() + 1);
+    while history.undo(&mut document).expect("applies").is_some() {}
+    assert_eq!(document.paragraphs().len(), 1);
+    assert_eq!(
+        document.stylesheet().and_then(|s| s.props.get("origin")),
+        Some(&Value::Text("Neutral".into()))
+    );
+    assert!(doc::Document::from_snapshot(document.to_snapshot()).is_ok());
+}
+
 /// The tables of the file at `path`, as SQLite records their definitions.
 fn tables(path: &std::path::Path) -> Vec<(String, String)> {
     let connection = rusqlite::Connection::open(path).expect("SQLite opens it");
@@ -272,7 +360,7 @@ fn schema(path: &std::path::Path) -> i64 {
 /// and is today's schema, and opening it again finds it so.
 #[test]
 fn older_files_upgrade_to_a_new_files_tables() {
-    for (name, was) in [("m1", 1), ("m2", 2)] {
+    for (name, was) in [("m1", 1), ("m2", 2), ("m3", 3)] {
         let path = copy(&format!("{name}.xw"), &format!("{name}-upgrade"));
         assert_eq!(schema(&path), was);
         let dump = store::dump(&path).expect("it opens");

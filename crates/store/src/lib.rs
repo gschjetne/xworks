@@ -51,10 +51,11 @@
 //!   they were (`tests/store.rs`, `a_newer_schema_opens_read_only` and
 //!   `a_newer_file_is_left_byte_for_byte`).
 //! - **A file from an older schema is upgraded** when it's opened, all at
-//!   once or not at all, and then opens as it did before: M1's and M2's
-//!   files, kept as fixtures, open with their own dumps
+//!   once or not at all, and then opens as it did before: M1's, M2's and
+//!   M3's files, kept as fixtures, open with their own dumps
 //!   (`tests/fixtures.rs`, `m1s_file_opens_with_its_text_and_history`,
 //!   `m2s_file_opens_with_its_text_and_history`,
+//!   `m3s_file_opens_with_its_text_and_history`,
 //!   `older_files_upgrade_to_a_new_files_tables`,
 //!   `a_damaged_older_file_is_left_as_it_was` and
 //!   `schema_2s_stylesheet_is_neutral_at_version_1`).
