@@ -805,6 +805,9 @@ Noted for after M1, not yet planned:
 - **Mail merge,** once records exist: fields in a letter filled from a
   records table, and perhaps from a sheet's rows (raised by the project
   owner, 2026-10-31, review 65vs1375).
+- **Units of measure,** as F# has them, in a stage of their own with
+  models: `5 km`, `250 NOK/h`, checked as durations are (raised and
+  settled by the project owner, 2026-11-09, review jcwsgc2n).
 - **zune-jpeg 0.5.16,** taken when it's released, for its fix of the panic
   a damaged JPEG causes in its AVX2 code, which its third release
   candidate has (project owner, 2026-10-28, review 7fnfdhb5).

@@ -1759,6 +1759,10 @@ when it would differ, or replaced by an explicit function.
   error. Selecting the cell shows the message and the fix. Half-written
   formulas are normal work, such as one naming a sheet not made yet. The
   formulas pane, which would list them, comes later (review tmdthe50).
+- **Units of measure come later,** as F# has them, in a stage of their
+  own with models (project owner, 2026-11-09). M3's types leave room for
+  them: a duration is a number whose dimension is time, so units will
+  extend that rule rather than replace it.
 
 With these, the review's stated defaults stand.
 - **Writing:**
