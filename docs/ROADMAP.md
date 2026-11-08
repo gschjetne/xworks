@@ -762,6 +762,11 @@ flowchart LR
 
 - **W1 is done** (2026-10-31): the owner settled Write's pages, notes and
   fields in review 65vs1375 (ARCHITECTURE.md section 6).
+- **W2 and W4 started** (2026-11-08), their plans settled in review
+  dkvf0b3a.
+- **C1 is done** (2026-11-09): the owner settled the formula language,
+  formats and dates in review jcwsgc2n, and the sheet's window and CSV
+  files in review tmdthe50 (ARCHITECTURE.md sections 6, 7 and 8).
 
 ### Exit criteria
 
