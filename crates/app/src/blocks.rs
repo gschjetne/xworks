@@ -128,7 +128,7 @@ fn parent_kind(doc: &Document, id: ObjectId) -> Option<Kind> {
     doc.parent(id).and_then(|p| kind(doc, p))
 }
 
-fn is_cell(doc: &Document, paragraph: ObjectId) -> bool {
+pub(crate) fn is_cell(doc: &Document, paragraph: ObjectId) -> bool {
     parent_kind(doc, paragraph) == Some(Kind::Row)
 }
 
@@ -148,6 +148,17 @@ fn empty_paragraph(parent: ObjectId, props: Props) -> Object {
         runs: Vec::new(),
         props,
     })
+}
+
+/// A paragraph's properties as the paragraph split from it takes them:
+/// all but its page break, which stays where its page starts (review
+/// dkvf0b3a), as it isn't formatting a new paragraph carries on.
+pub(crate) fn carried(props: &Props) -> Props {
+    let mut props = props.clone();
+    for key in keys::PAGE_BREAKS {
+        props.remove(key);
+    }
+    props
 }
 
 /// The default paragraph style, as a paragraph's properties.
@@ -408,7 +419,7 @@ pub(crate) fn enter(doc: &Document, sheet: &StyleSheet, at: Position) -> Option<
                 paragraph: p,
                 offset: at.offset,
                 new,
-                new_props: paragraph.props.clone(),
+                new_props: carried(&paragraph.props),
             })?;
             let item = b.fresh();
             let mut props = Props::new();
@@ -866,7 +877,7 @@ pub(crate) fn insert_rule(doc: &Document, sheet: &StyleSheet, at: Position) -> O
     }
     // After a heading's last character comes the default style, as Enter
     // has it.
-    let mut props = paragraph.props.clone();
+    let mut props = carried(&paragraph.props);
     if at.offset == paragraph.len() && sheet.style_of(paragraph).heading.is_some() {
         props.extend(body(sheet));
     }
@@ -1131,7 +1142,7 @@ pub(crate) fn paste(
             paragraph: x,
             offset: c,
             new,
-            new_props: paragraph.props.clone(),
+            new_props: carried(&paragraph.props),
         })?;
         Some(new)
     } else {

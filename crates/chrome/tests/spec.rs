@@ -117,11 +117,11 @@ fn the_menus_hold_every_command() {
     );
 }
 
-/// Ctrl+Enter is kept for a page break, as Word, Writer and Google Docs
-/// have it, so Check Off has no shortcut (project owner, 2026-10-24,
-/// review jy4a2tx5).
+/// Ctrl+Enter is a page break, as Word, Writer and Google Docs have it, so
+/// Check Off has no shortcut (project owner, 2026-10-24, review jy4a2tx5;
+/// M3's W2 made it Insert, Page Break).
 #[test]
-fn ctrl_enter_is_kept_for_a_page_break() {
+fn ctrl_enter_is_a_page_break() {
     let commands = commands();
     let check_off = commands.get("task-toggle").expect("Check Off");
     assert_eq!(check_off.shortcut, None);
@@ -132,9 +132,12 @@ fn ctrl_enter_is_kept_for_a_page_break() {
         alt: false,
     };
     for mac in [false, true] {
-        assert!(
-            commands.for_key(chrome::Key::Enter, primary, mac).is_none(),
-            "nothing takes Primary+Enter"
+        assert_eq!(
+            commands
+                .for_key(chrome::Key::Enter, primary, mac)
+                .map(|c| c.id.as_str()),
+            Some("page-break"),
+            "Primary+Enter is a page break"
         );
     }
 }

@@ -103,7 +103,7 @@
         // GitHub's task lists (review ys9vyag1): the items selected made
         // tasks, or items again; and the caret's task's box ticked or not,
         // as clicking it does. Check Off has no shortcut: Ctrl+Enter is
-        // kept for a page break, as Word, Writer and Google Docs have it
+        // a page break, as Word, Writer and Google Docs have it
         // (project owner, 2026-10-24, review jy4a2tx5).
         (id: "list-tasks", title: "&Task List"),
         (id: "task-toggle", title: "Check &Off"),
@@ -126,6 +126,10 @@
         // A rule across the text, Markdown's thematic break (review
         // jy4a2tx5): at the caret, between its paragraph's halves.
         (id: "insert-rule", title: "&Rule"),
+        // A page break (M3's W2, review dkvf0b3a): the paragraph split at
+        // the caret, the new one starting a page; Ctrl+Enter, as Word,
+        // Writer and Google Docs have it (review jy4a2tx5).
+        (id: "page-break", title: "Page &Break", shortcut: Some("Primary+Enter")),
 
         // The document's own stylesheet (M2's stage 9; project owner,
         // 2026-10-24, review 30dmn1js): the selection's own formatting
@@ -271,7 +275,7 @@
             "toggle-inspector", "toggle-ruler", ">units", "show-formatting", "-",
             "command-palette",
         ]),
-        (title: "&Insert", items: ["insert-picture", "insert-table", "insert-rule"]),
+        (title: "&Insert", items: ["insert-picture", "insert-table", "insert-rule", "page-break"]),
         (title: "F&ormat", items: [
             "bold", "italic", "strikethrough", "code", "-",
             "style-body", "style-heading-1", "style-heading-2", "style-heading-3", "style-code",

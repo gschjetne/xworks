@@ -73,6 +73,8 @@ pub enum What {
     /// A list definition chosen for a list, other than the one lists of
     /// its kind take.
     ListDefinition,
+    /// A paragraph that starts a page of its own: a page break.
+    PageBreak,
 }
 
 impl fmt::Display for What {
@@ -96,6 +98,7 @@ impl fmt::Display for What {
             What::Property(key) => write!(f, "{key}"),
             What::Stylesheet => f.write_str("a change to the stylesheet"),
             What::ListDefinition => f.write_str("a list definition of a list's own"),
+            What::PageBreak => f.write_str("a page break"),
         }
     }
 }
@@ -1144,6 +1147,9 @@ impl<'a> Writer<'a> {
                 keys::LINE_HEIGHT => What::LineHeight,
                 keys::INDENT_START | keys::INDENT_END | keys::INDENT_FIRST => What::Indents,
                 keys::TABS => What::Tabs,
+                keys::PAGE_BREAK | keys::PAGE_BREAK_STYLE | keys::PAGE_BREAK_NUMBER => {
+                    What::PageBreak
+                }
                 _ => What::Property(key.clone()),
             };
             return unheld(what);

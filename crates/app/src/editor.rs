@@ -1810,8 +1810,41 @@ impl Editor {
         self.sheet.style_of(self.paragraph(id)).code
     }
 
+    /// Enter: splits the paragraph at the caret, the selection deleted
+    /// first; the new paragraph takes the old one's properties but its
+    /// page break, which stays where its page starts.
     fn split(&mut self) {
-        if self.collapsed() {
+        self.split_starting(false);
+    }
+
+    /// Insert, Page Break (Ctrl+Enter, review jy4a2tx5): splits the
+    /// paragraph at the caret, as Enter does, and the new paragraph starts
+    /// a page; at a paragraph's start, that paragraph starts one, with no
+    /// empty paragraph left before it, unless it starts one already. A
+    /// table's cell starts none, and says so.
+    fn page_break(&mut self) {
+        let at = self.ordered().0;
+        if blocks::is_cell(&self.document, at.paragraph) {
+            self.message = "A table's cell can't start a page".to_string();
+            return;
+        }
+        let p = self.paragraph(at.paragraph);
+        if self.collapsed() && at.offset == 0 && story::page_break(p, &self.sheet).is_none() {
+            let ops = vec![Op::SetParaProp {
+                paragraph: at.paragraph,
+                key: keys::PAGE_BREAK.to_string(),
+                value: Some(Value::Text(story::Side::Next.code().to_string())),
+            }];
+            self.commit("Page Break", ops, false);
+            return;
+        }
+        self.split_starting(true);
+    }
+
+    /// Splits the paragraph at the caret, as [`Editor::split`] does, and
+    /// with `page`, the new paragraph starts a page.
+    fn split_starting(&mut self, page: bool) {
+        if self.collapsed() && !page {
             let enter = blocks::enter(&self.document, &self.sheet, self.focus);
             if enter.is_none() && self.is_code(self.focus.paragraph) {
                 // Code breaks its lines, not the paragraph.
@@ -1831,7 +1864,13 @@ impl Editor {
             return;
         }
         let paragraph = scratch.paragraph(at.paragraph).expect("a paragraph");
-        let mut props = paragraph.props.clone();
+        let mut props = blocks::carried(&paragraph.props);
+        if page {
+            props.insert(
+                keys::PAGE_BREAK.to_string(),
+                Value::Text(story::Side::Next.code().to_string()),
+            );
+        }
         // After a heading's last character comes the default style, and
         // its own paragraph formatting stays behind with it.
         if at.offset == paragraph.len() && self.sheet.style_of(paragraph).heading.is_some() {
@@ -1847,7 +1886,8 @@ impl Editor {
             new,
             new_props: props,
         });
-        if self.commit("New Paragraph", ops, false) {
+        let name = if page { "Page Break" } else { "New Paragraph" };
+        if self.commit(name, ops, false) {
             let after = Position {
                 paragraph: new,
                 offset: 0,
@@ -1879,6 +1919,21 @@ impl Editor {
         } else {
             here == 0
         };
+        // Backspace at the start of a paragraph that starts a page of its
+        // own takes the break away first, as Writer does.
+        if edge && !forward && story::own_page_break(self.paragraph(at.paragraph)) {
+            let ops = keys::PAGE_BREAKS
+                .iter()
+                .filter(|key| self.paragraph(at.paragraph).props.contains_key(**key))
+                .map(|key| Op::SetParaProp {
+                    paragraph: at.paragraph,
+                    key: key.to_string(),
+                    value: None,
+                })
+                .collect();
+            self.commit("Delete Page Break", ops, false);
+            return;
+        }
         if edge && self.carry_out(blocks::edge(&self.document, &ids, k, forward)) {
             return;
         }
@@ -2391,7 +2446,7 @@ impl Editor {
             "copy-out" => self.version.is_some(),
             "save-version" | "paste" | "bold" | "italic" | "strikethrough" | "code"
             | "list-bullets" | "list-numbers" | "list-tasks" | "quote" | "insert-table"
-            | "insert-rule" | "insert-picture" => writable,
+            | "insert-rule" | "insert-picture" | "page-break" => writable,
             "task-toggle" => writable && self.task_at_caret().is_some(),
             "clear-formatting" => writable && self.has_formatting_to_clear(),
             "redefine-style" | "new-style" | "replace-stylesheet" => {
@@ -2525,6 +2580,7 @@ impl Editor {
             "save-stylesheet" => self.save_stylesheet(),
             "update-stylesheet" => self.update_panel(),
             "task-toggle" => self.check_off(),
+            "page-break" => self.page_break(),
             "list-bullets" | "list-numbers" | "quote" | "insert-table" | "insert-rule" => {
                 let (start, end) = self.ordered();
                 let ids = self.ids().to_vec();

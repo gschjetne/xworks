@@ -1,0 +1,26 @@
+// A page break in a Markdown file asks (M3's W2, review dkvf0b3a), as
+// what else Markdown can't hold does: Escape keeps it Markdown, without
+// the break; Enter makes it Plan.xw beside the file, with it.
+(
+    size: (900, 700),
+    open: Some(("Plan.md", "# Plan\n\nWater the beans.\n")),
+    events: [
+        Key("Down"),
+        Key("Primary+Enter"),
+        Key("Escape"),
+        Saved("Plan.md", "# Plan\n\nWater the beans.\n"),
+        Expect([("Heading 1", "Plan"), ("Body", "Water the beans.")]),
+        Key("Primary+Enter"),
+        Key("Enter"),
+        // Made an .xw file, on pages, the paragraph starts the second.
+        Command("view-pages"),
+        Status("Page 2 of 2   ·   Body   ·   11 pt   ·   4 words"),
+    ],
+    expect: [("Heading 1", "Plan"), ("Body", "Water the beans.")],
+    props: [("Water the beans.", "page-break", Some("page"))],
+    file: Some("Plan"),
+    files: [
+        ("Plan.md", Some("# Plan\n\nWater the beans.\n")),
+        ("Plan.xw", None),
+    ],
+)

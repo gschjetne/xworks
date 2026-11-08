@@ -1,0 +1,45 @@
+// A page break (M3's W2, review dkvf0b3a): Ctrl+Enter splits the
+// paragraph at the caret, and the new paragraph starts a page, a break of
+// its own; Enter doesn't pass it on to the paragraph after. At a
+// paragraph's start, Ctrl+Enter makes that paragraph start a page, with no
+// empty one left behind. Backspace at the start of a paragraph that starts
+// a page takes the break away first, and then joins as ever; Undo brings
+// each back.
+(
+    size: (900, 700),
+    events: [
+        Type("First page"),
+        Key("Primary+Enter"),
+        Type("Second page"),
+        Status("Page 2 of 2   ·   Body   ·   11 pt   ·   4 words"),
+        // Enter after it makes a paragraph on the same page.
+        Key("Enter"),
+        Type("Still the second"),
+        Status("Page 2 of 2   ·   Body   ·   11 pt   ·   7 words"),
+        // At a paragraph's start, that paragraph starts a page.
+        Key("Home"),
+        Key("Primary+Enter"),
+        Expect([("Body", "First page"), ("Body", "Second page"), ("Body", "Still the second")]),
+        Status("Page 3 of 3   ·   Body   ·   11 pt   ·   7 words"),
+        // Backspace there takes its break away, then joins.
+        Key("Backspace"),
+        Status("Page 2 of 2   ·   Body   ·   11 pt   ·   7 words"),
+        Key("Up"),
+        Key("Home"),
+        Key("Backspace"),
+        Expect([("Body", "First page"), ("Body", "Second page"), ("Body", "Still the second")]),
+        Status("Page 1 of 1   ·   Body   ·   11 pt   ·   7 words"),
+        Key("Backspace"),
+        Expect([("Body", "First pageSecond page"), ("Body", "Still the second")]),
+        // Undo brings back the paragraph, then its break.
+        Key("Primary+Z"),
+        Key("Primary+Z"),
+        Status("Page 2 of 2   ·   Body   ·   11 pt   ·   7 words"),
+    ],
+    expect: [("Body", "First page"), ("Body", "Second page"), ("Body", "Still the second")],
+    props: [
+        ("First page", "page-break", None),
+        ("Second page", "page-break", Some("page")),
+        ("Still the second", "page-break", None),
+    ],
+)

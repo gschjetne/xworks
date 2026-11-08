@@ -236,6 +236,9 @@ pub enum Step {
     /// and what it holds after. Give it another size than before, as the
     /// system's clock may tell a file's times apart only by the second.
     Change(String, String),
+    /// Checks what the status bar says of where the caret is, at this
+    /// point, as `status` does at the end.
+    Status(String),
 }
 
 /// A command's argument, as a session writes it.
@@ -523,6 +526,15 @@ pub fn play(res: Arc<Resources>, session: &Session) -> Result<Played, EditorErro
                 Vec::new()
             }
             Step::Focused => vec![Event::Focused],
+            Step::Status(want) => {
+                let got = window.editor().status();
+                if &got != want {
+                    problems.push(format!(
+                        "at step {n}, the status bar says {got:?}, expected {want:?}"
+                    ));
+                }
+                Vec::new()
+            }
             Step::Change(name, text) => {
                 let path = res.documents.join(name);
                 if let Err(e) = std::fs::write(&path, text) {
