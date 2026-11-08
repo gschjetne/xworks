@@ -305,6 +305,100 @@ fn pages_have_their_sizes() {
     }
 }
 
+/// Each page's label as a PDF reader shows it: from the page labels'
+/// number tree, the range a page is in, its prefix and its numbering from
+/// its first number on (ISO 32000, 12.4.2).
+fn shown_labels(pdf: &[u8]) -> Vec<String> {
+    let document = lopdf::Document::load_mem(pdf).expect("the PDF reads");
+    let count = document.get_pages().len();
+    let labels = document
+        .catalog()
+        .expect("a catalog")
+        .get(b"PageLabels")
+        .and_then(|r| document.dereference(r))
+        .and_then(|(_, r)| r.as_dict())
+        .expect("page labels");
+    let nums = labels
+        .get(b"Nums")
+        .and_then(|n| n.as_array())
+        .expect("a number tree");
+    let mut ranges: Vec<(usize, &lopdf::Dictionary)> = Vec::new();
+    for pair in nums.chunks(2) {
+        let start = pair[0].as_i64().expect("a page index") as usize;
+        let label = document
+            .dereference(&pair[1])
+            .and_then(|(_, l)| l.as_dict())
+            .expect("a label");
+        ranges.push((start, label));
+    }
+    (0..count)
+        .map(|i| {
+            let (start, label) = ranges
+                .iter()
+                .rev()
+                .find(|(s, _)| *s <= i)
+                .expect("a range for every page");
+            let prefix = label
+                .get(b"P")
+                .ok()
+                .and_then(|p| p.as_str().ok())
+                .map(|p| String::from_utf8_lossy(p).into_owned())
+                .unwrap_or_default();
+            let first = label
+                .get(b"St")
+                .ok()
+                .and_then(|n| n.as_i64().ok())
+                .unwrap_or(1);
+            let n = (first + (i - start) as i64) as u32;
+            let number = match label.get(b"S").ok().and_then(|s| s.as_name().ok()) {
+                Some(b"D") => n.to_string(),
+                Some(b"r") => ["", "i", "ii", "iii", "iv", "v"][n as usize].to_string(),
+                Some(b"a") => {
+                    let c = (b'a' + ((n - 1) % 26) as u8) as char;
+                    std::iter::repeat_n(c, ((n - 1) / 26 + 1) as usize).collect()
+                }
+                _ => String::new(),
+            };
+            prefix + &number
+        })
+        .collect()
+}
+
+#[test]
+fn pages_are_labelled_as_printed() {
+    use scene::{NumberForm, PageLabel};
+    // Front matter in Roman numerals, then a restart in figures; letters
+    // past z, where PDF's "bb" isn't xWorks' "ab"; a number going down,
+    // which a run of PDF's would carry on from the page before; and a
+    // Roman numeral xWorks writes in figures.
+    let printed = [
+        (NumberForm::LowerRoman, 1, "i"),
+        (NumberForm::LowerRoman, 2, "ii"),
+        (NumberForm::Decimal, 1, "1"),
+        (NumberForm::Decimal, 2, "2"),
+        (NumberForm::LowerAlpha, 27, "aa"),
+        (NumberForm::LowerAlpha, 28, "ab"),
+        (NumberForm::Decimal, 5, "5"),
+        (NumberForm::Decimal, 4, "4"),
+        (NumberForm::LowerRoman, 4000, "4000"),
+    ];
+    let pages: Vec<Page> = printed
+        .iter()
+        .map(|&(form, number, text)| {
+            let mut page = page(8 * INCH, 4 * INCH, &LINES[..1], false);
+            page.label = Some(PageLabel {
+                text: text.to_string(),
+                number,
+                form,
+            });
+            page
+        })
+        .collect();
+    let pdf = render_pdf::pdf(&pages, &paragraphs(1), None).expect("a PDF");
+    let want: Vec<String> = printed.iter().map(|p| p.2.to_string()).collect();
+    assert_eq!(shown_labels(&pdf), want);
+}
+
 #[test]
 fn the_same_pages_give_the_same_bytes() {
     let pages = [letter(LINES), page(4 * INCH, 4 * INCH, &LINES[4..5], true)];

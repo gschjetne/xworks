@@ -922,6 +922,7 @@ fn a_change_to_a_control_changes_only_its_row() {
         width: px(1280),
         height: px(640),
         items,
+        label: None,
     };
     let at = ControlRef {
         section: 0,

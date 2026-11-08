@@ -42,6 +42,12 @@
 //!   `groups_are_clipped_and_transformed_in_the_pdf_too`).
 //! - **Each page is its display list's size,** 12 700 layout units to the
 //!   point (`tests/pdf.rs`, `pages_have_their_sizes`).
+//! - **Pages are labelled as they're numbered:** a page with a
+//!   [`scene::PageLabel`] has it as its PDF page label, so a reader shows
+//!   "iv" and "12" as printed: in PDF's own numbering where that writes
+//!   what's printed, and otherwise as the printed text, as for letters past
+//!   z, which PDF writes "aa, bb" and xWorks "aa, ab" (`tests/pdf.rs`,
+//!   `pages_are_labelled_as_printed`).
 //! - **Errors, not panics:** a page PDF can't hold, a font that can't be
 //!   embedded, or a document the writer refuses is an [`Error`]
 //!   (`tests/pdf.rs`, `a_page_pdf_cant_hold_is_refused` and
@@ -65,7 +71,7 @@ use krilla::color::rgb;
 use krilla::geom::{PathBuilder, Point, Rect, Size, Transform};
 use krilla::image::{BitsPerComponent, CustomImage, ImageColorspace};
 use krilla::num::NormalizedF32;
-use krilla::page::PageSettings;
+use krilla::page::{NumberingStyle, PageLabel, PageSettings};
 use krilla::paint::{Fill, FillRule, Stroke};
 use krilla::surface::Surface;
 use krilla::tagging::{
@@ -135,6 +141,83 @@ impl Held {
     }
 }
 
+/// `label` as a PDF page label, given the page before's numbering, if it
+/// was numbered: in PDF's numbering, from the page's number, where that
+/// writes the label's text and the number is one PDF can number from, and
+/// isn't one krilla would take for the page before's run going on;
+/// otherwise as its text alone. Every page has its full label, so no
+/// page's depends on another's. And the numbering it takes.
+fn page_label(
+    label: &scene::PageLabel,
+    previous: Option<(NumberingStyle, u32)>,
+) -> (PageLabel, Option<(NumberingStyle, u32)>) {
+    let style = match label.form {
+        scene::NumberForm::Decimal => NumberingStyle::Arabic,
+        scene::NumberForm::LowerRoman => NumberingStyle::LowerRoman,
+        scene::NumberForm::UpperRoman => NumberingStyle::UpperRoman,
+        scene::NumberForm::LowerAlpha => NumberingStyle::LowerAlpha,
+        scene::NumberForm::UpperAlpha => NumberingStyle::UpperAlpha,
+    };
+    let numbered = u32::try_from(label.number)
+        .ok()
+        .and_then(std::num::NonZeroU32::new)
+        .filter(|n| pdf_number(label.form, n.get()) == label.text)
+        // krilla runs a page on from the page before when its number is
+        // one less than that one's: as if numbering went down.
+        .filter(|n| previous != Some((style, n.get().saturating_add(1))));
+    match numbered {
+        Some(n) => (
+            PageLabel::new(Some(style), None, Some(n)),
+            Some((style, n.get())),
+        ),
+        None => (PageLabel::new(None, Some(label.text.clone()), None), None),
+    }
+}
+
+/// `n` as PDF's page labels write it in `form` (ISO 32000, 12.4.2): in
+/// figures, Roman numerals, or letters A to Z, then AA to ZZ, and so on.
+fn pdf_number(form: scene::NumberForm, n: u32) -> String {
+    use scene::NumberForm;
+    let letters = |upper: bool| {
+        let base = if upper { b'A' } else { b'a' };
+        let letter = (base + ((n - 1) % 26) as u8) as char;
+        std::iter::repeat_n(letter, ((n - 1) / 26 + 1) as usize).collect::<String>()
+    };
+    let roman = |upper: bool| {
+        const NUMERALS: [(u32, &str); 13] = [
+            (1000, "m"),
+            (900, "cm"),
+            (500, "d"),
+            (400, "cd"),
+            (100, "c"),
+            (90, "xc"),
+            (50, "l"),
+            (40, "xl"),
+            (10, "x"),
+            (9, "ix"),
+            (5, "v"),
+            (4, "iv"),
+            (1, "i"),
+        ];
+        let mut out = String::new();
+        let mut left = n;
+        for (value, numeral) in NUMERALS {
+            while left >= value {
+                out.push_str(numeral);
+                left -= value;
+            }
+        }
+        if upper { out.to_uppercase() } else { out }
+    };
+    match form {
+        NumberForm::Decimal => n.to_string(),
+        NumberForm::LowerRoman => roman(false),
+        NumberForm::UpperRoman => roman(true),
+        NumberForm::LowerAlpha => letters(false),
+        NumberForm::UpperAlpha => letters(true),
+    }
+}
+
 /// What writing the pages gathers as it goes.
 struct Writer {
     blocks: Vec<Vec<(usize, Held)>>,
@@ -164,13 +247,21 @@ pub fn pdf(pages: &[Page], structure: &Structure, title: Option<&str>) -> Result
         images: HashMap::new(),
         page: 0,
     };
+    let mut previous: Option<(NumberingStyle, u32)> = None;
     for (index, page) in pages.iter().enumerate() {
-        let settings =
+        let mut settings =
             PageSettings::from_wh(pt(page.width), pt(page.height)).ok_or(Error::PageSize {
                 page: index,
                 width: page.width,
                 height: page.height,
             })?;
+        if let Some(label) = &page.label {
+            let (pdf, numbered) = page_label(label, previous);
+            settings = settings.with_page_label(pdf);
+            previous = numbered;
+        } else {
+            previous = None;
+        }
         let mut pdf_page = document.start_page_with(settings);
         let mut surface = pdf_page.surface();
         writer.page = index;

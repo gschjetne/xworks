@@ -5,7 +5,8 @@
 //!
 //! - [`Page`]: a page's size and its [`Item`]s, drawn in order, each over
 //!   the ones before: fills, strokes, glyph runs, images, and groups of
-//!   items clipped and transformed.
+//!   items clipped and transformed; and a document's page's number as
+//!   it's printed ([`PageLabel`]), for PDF readers to show.
 //! - [`Glyphs`]: glyphs from one font, with the text they show, so PDF
 //!   output can be searched and copied and screen readers can read it.
 //! - [`Image`]: a raster image, sRGB and premultiplied, at most
@@ -524,6 +525,36 @@ pub struct Page {
     pub height: i64,
     /// What's drawn on it, back to front.
     pub items: Vec<Item>,
+    /// Its number as it's printed, for a PDF reader to show, if it has
+    /// one: a document's page does, a window's frame doesn't.
+    pub label: Option<PageLabel>,
+}
+
+/// A page's number as it's printed: "xii", "12". A PDF reader shows it as
+/// the page's, as printed rather than counted.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct PageLabel {
+    /// The number as printed.
+    pub text: String,
+    /// The number.
+    pub number: i64,
+    /// How it's written.
+    pub form: NumberForm,
+}
+
+/// How a page's number is written.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum NumberForm {
+    /// In figures: 1, 2, 3.
+    Decimal,
+    /// In small Roman numerals: i, ii, iii.
+    LowerRoman,
+    /// In capital Roman numerals: I, II, III.
+    UpperRoman,
+    /// In small letters: a, b, c.
+    LowerAlpha,
+    /// In capital letters: A, B, C.
+    UpperAlpha,
 }
 
 impl Page {
@@ -533,6 +564,7 @@ impl Page {
             width,
             height,
             items: Vec::new(),
+            label: None,
         }
     }
 
