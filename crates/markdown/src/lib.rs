@@ -193,11 +193,26 @@ pub(crate) struct NoteSource {
 /// none at either end, as pulldown-cmark makes a label; lowercase; and
 /// `ß` and `ẞ` as `ss`.
 pub(crate) fn fold(s: &str) -> String {
-    let words: Vec<&str> = s
-        .split(['\t', '\n', '\u{b}', '\u{c}', '\r', ' '])
-        .filter(|w| !w.is_empty())
-        .collect();
-    words.join(" ").to_lowercase().to_uppercase().to_lowercase()
+    let mut out = String::with_capacity(s.len());
+    let mut space = false;
+    for c in s.chars() {
+        if matches!(c, '\t' | '\n' | '\u{b}' | '\u{c}' | '\r' | ' ') {
+            space = !out.is_empty();
+            continue;
+        }
+        if space {
+            out.push(' ');
+            space = false;
+        }
+        out.push(c);
+    }
+    // ASCII folds as its lowercase, at once.
+    if out.is_ascii() {
+        out.make_ascii_lowercase();
+        out
+    } else {
+        out.to_lowercase().to_uppercase().to_lowercase()
+    }
 }
 
 impl File {

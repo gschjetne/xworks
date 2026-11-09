@@ -9,9 +9,11 @@
 //! as it was read already has them, as its author wrote them, so it's
 //! written so only where every container around it is too, as it was.
 
+use std::cell::Cell;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt;
 use std::ops::Range;
+use std::sync::Arc;
 
 use doc::{Document, Kind, Object, ObjectId, Paragraph, Props, Value};
 use story::{StyleSheet, keys};
@@ -197,6 +199,22 @@ impl Open {
 pub(crate) struct Cache {
     pub document: Document,
     pub made: HashMap<ObjectId, Made>,
+    /// The notes' labels it wrote, and the notes in reading order.
+    pub labels: Arc<Labels>,
+    /// The work it did.
+    #[cfg_attr(not(test), allow(dead_code, reason = "the tests read it"))]
+    pub work: Work,
+}
+
+/// The work a writing did, which a keystroke's is little of, whatever the
+/// story's size: the blocks it wrote afresh and read back to check; the
+/// notes it labelled, over the whole story; and the labels it looked up
+/// in text read back.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Work {
+    pub read_back: usize,
+    pub labelled: usize,
+    pub looked_up: usize,
 }
 
 impl File {
@@ -212,7 +230,18 @@ impl File {
         let file = self.language.as_deref();
         let language = story_language(document, &diff, file);
         let changed = changed(document, &self.baseline, &diff, language.as_deref(), file);
-        let labels = labels(document, &self.labels);
+        let mut work = Work::default();
+        // The notes' labels as last written, where the document differs
+        // from that one only where they can't change: not worked out again
+        // over the whole story for a keystroke.
+        let labels = match &cache {
+            Some(c) if labels_kept(&c.document, document, &c.labels) => Arc::clone(&c.labels),
+            _ => {
+                let labels = labels(document, &self.labels);
+                work.labelled = labels.order.len();
+                Arc::new(labels)
+            }
+        };
         let mut writer = Writer {
             file: self,
             document,
@@ -228,11 +257,14 @@ impl File {
             labels,
             notes: Vec::new(),
             emitted: HashSet::new(),
+            work: Cell::new(work),
         };
         let written = writer.run();
-        let (out, made) = (
+        let (out, made, labels, work) = (
             std::mem::take(&mut writer.out),
             std::mem::take(&mut writer.made),
+            std::mem::take(&mut writer.labels),
+            writer.work.get(),
         );
         drop(writer);
         match written {
@@ -240,6 +272,8 @@ impl File {
                 self.cache = Some(Cache {
                     document: document.clone(),
                     made,
+                    labels,
+                    work,
                 });
                 let mut bytes = Vec::with_capacity(out.len() + 3);
                 if self.bom {
@@ -373,22 +407,92 @@ struct Writer<'a> {
     definitions: std::cell::OnceCell<Vec<(Option<String>, String)>>,
     last: Option<&'a Cache>,
     made: HashMap<ObjectId, Made>,
-    /// The label each note's mark is written with.
-    labels: HashMap<ObjectId, String>,
+    /// The label each note's mark is written with, and the notes in
+    /// reading order.
+    labels: Arc<Labels>,
     /// The definitions of the notes the file had, where they were, each
     /// with what's written there: as they were (none), afresh, or nothing
     /// for a note that's gone; in the file's order.
     notes: Vec<(Range<usize>, ObjectId, Option<String>)>,
     /// The notes whose definitions are written.
     emitted: HashSet<ObjectId>,
+    /// The work done.
+    work: Cell<Work>,
+}
+
+/// The label each of a document's notes is written with; the notes, in
+/// reading order; each note by its label, folded, and the longest of
+/// those; and whether a note was numbered, having no label of its own to
+/// keep.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Labels {
+    pub of: HashMap<ObjectId, String>,
+    pub order: Vec<ObjectId>,
+    pub folded: HashMap<String, ObjectId>,
+    pub longest: usize,
+    pub numbered: bool,
+}
+
+impl Labels {
+    /// Note `note`'s label.
+    fn get(&self, note: &ObjectId) -> Option<&String> {
+        self.of.get(note)
+    }
+
+    /// The notes `text`, folded, refers to, `[^label]`, each once, in the
+    /// order of their first references, with their labels folded: found
+    /// from the references, not by looking for every label. With how many
+    /// labels it looked up.
+    fn referenced<'t>(&self, text: &'t str) -> (Vec<(ObjectId, &'t str)>, usize) {
+        let mut out: Vec<(ObjectId, &str)> = Vec::new();
+        let mut looked_up = 0;
+        for (at, _) in text.match_indices("[^") {
+            let start = at + 2;
+            let end = text.len().min(start + self.longest + 1);
+            // Each `]` that could end a label: ASCII, so on a character's
+            // boundary.
+            let ends = text.as_bytes()[start..end]
+                .iter()
+                .enumerate()
+                .filter(|&(_, &b)| b == b']');
+            for (i, _) in ends {
+                let label = &text[start..start + i];
+                looked_up += 1;
+                if let Some(&note) = self.folded.get(label)
+                    && !out.iter().any(|&(n, _)| n == note)
+                {
+                    out.push((note, label));
+                }
+            }
+        }
+        (out, looked_up)
+    }
+}
+
+/// Whether `now`'s notes' labels are those `labels` gives `before`'s: the
+/// two differ only in paragraphs whose marks name the same notes in the
+/// same order, and, where a note was numbered, which no number could be
+/// taken by, holding no footnote's reference. A keystroke leaves them so.
+fn labels_kept(before: &Document, now: &Document, labels: &Labels) -> bool {
+    let notes =
+        |p: &doc::Paragraph| -> Vec<ObjectId> { p.marks().into_iter().map(|(_, n)| n).collect() };
+    now.changed_since(before)
+        .iter()
+        .all(|&id| match (before.paragraph(id), now.paragraph(id)) {
+            (Some(a), Some(b)) => {
+                (!a.has_marks() && !b.has_marks() || notes(a) == notes(b))
+                    && !(labels.numbered && (a.text.contains("[^") || b.text.contains("[^")))
+            }
+            _ => false,
+        })
 }
 
 /// The label each of `document`'s notes is written with: its own, if no
 /// note before it in reading order has it; or else the smallest number
 /// no note has, nor the file, `taken`, nor text kept as written, folded,
 /// where it would name another definition or come before the mark.
-fn labels(document: &Document, taken: &HashSet<String>) -> HashMap<ObjectId, String> {
-    let mut out = HashMap::new();
+fn labels(document: &Document, taken: &HashSet<String>) -> Labels {
+    let mut out = Labels::default();
     let mut used: HashSet<String> = HashSet::new();
     let mut unlabelled = Vec::new();
     let all = document.subtree(document.root());
@@ -396,9 +500,13 @@ fn labels(document: &Document, taken: &HashSet<String>) -> HashMap<ObjectId, Str
         let Some(b) = document.block(id).filter(|b| b.kind == Kind::Note) else {
             continue;
         };
+        out.order.push(id);
         match b.props.get(keys::LABEL) {
             Some(Value::Text(l)) if valid_label(l) && used.insert(fold(l)) => {
-                out.insert(id, l.clone());
+                out.of.insert(id, l.clone());
+                let folded = fold(l);
+                out.longest = out.longest.max(folded.len());
+                out.folded.insert(folded, id);
             }
             _ => unlabelled.push(id),
         }
@@ -406,6 +514,7 @@ fn labels(document: &Document, taken: &HashSet<String>) -> HashMap<ObjectId, Str
     if unlabelled.is_empty() {
         return out;
     }
+    out.numbered = true;
     // The labels in what's kept as written: definitions, and references
     // repeated or to nothing.
     let mut kept: HashSet<String> = HashSet::new();
@@ -431,7 +540,9 @@ fn labels(document: &Document, taken: &HashSet<String>) -> HashMap<ObjectId, Str
             }
         };
         used.insert(label.clone());
-        out.insert(id, label);
+        out.longest = out.longest.max(label.len());
+        out.folded.insert(label.clone(), id);
+        out.of.insert(id, label);
     }
     out
 }
@@ -547,11 +658,10 @@ impl<'a> Writer<'a> {
         let rest = p.text.trim_start_matches(' ').strip_prefix("[^")?;
         let label = fold(&rest[..rest.find("]:")?]);
         self.labels
-            .iter()
-            .find(|(note, l)| {
-                fold(l) == label && !self.emitted.contains(note) && self.document.is_note(**note)
-            })
-            .map(|(&note, _)| note)
+            .folded
+            .get(&label)
+            .copied()
+            .filter(|&note| !self.emitted.contains(&note) && self.document.is_note(note))
     }
 
     /// The first note not yet written, if `child`, the story's last block,
@@ -581,10 +691,11 @@ impl<'a> Writer<'a> {
                     .any(|(l, n, _)| *n == note && l.start >= g.start && l.end <= g.end)
             })
         };
-        self.document
-            .subtree(self.document.root())
-            .into_iter()
-            .find(|&id| self.document.is_note(id) && !self.emitted.contains(&id) && !in_gap(id))
+        self.labels
+            .order
+            .iter()
+            .copied()
+            .find(|&id| !self.emitted.contains(&id) && !in_gap(id))
     }
 
     /// The file's text [`Writer::separate`] writes before `id` as the file
@@ -722,8 +833,8 @@ impl<'a> Writer<'a> {
             .filter(|(r, _)| r.start >= range.start && r.end <= range.end)
             .cloned()
             .collect();
-        for (lines, note, what) in &self.notes {
-            if lines.start < range.start || lines.end > range.end {
+        for (lines, note, what) in notes_in(&self.notes, &range) {
+            if lines.end > range.end {
                 continue;
             }
             // Written already, before a definition of its label kept as
@@ -792,10 +903,11 @@ impl<'a> Writer<'a> {
     /// places weren't written as the file had them.
     fn trailing_notes(&mut self) -> Result<(), Unheld> {
         let notes: Vec<ObjectId> = self
-            .document
-            .subtree(self.document.root())
-            .into_iter()
-            .filter(|&id| self.document.is_note(id) && !self.emitted.contains(&id))
+            .labels
+            .order
+            .iter()
+            .copied()
+            .filter(|id| !self.emitted.contains(id))
             .collect();
         for note in notes {
             let planned = self
@@ -1130,12 +1242,14 @@ impl<'a> Writer<'a> {
         let (Some(x), Some(y)) = (self.file.sources.get(&a), self.file.sources.get(&b)) else {
             return false;
         };
-        self.notes.iter().any(|(lines, note, what)| {
-            lines.start >= x.lines.end
-                && lines.end <= y.lines.start
-                && what.as_ref().is_none_or(|w| !w.is_empty())
-                && !self.emitted.contains(note)
-        })
+        let between = x.lines.end..y.lines.start;
+        notes_in(&self.notes, &between)
+            .iter()
+            .any(|(lines, note, what)| {
+                lines.end <= y.lines.start
+                    && what.as_ref().is_none_or(|w| !w.is_empty())
+                    && !self.emitted.contains(note)
+            })
     }
 
     /// The separator before `id`, which is to be written as the file had
@@ -1206,7 +1320,7 @@ impl<'a> Writer<'a> {
                 .is_empty()
         };
         let mut at = range.start;
-        for (lines, _, _) in &self.notes {
+        for (lines, _, _) in notes_in(&self.notes, &range) {
             if lines.start < at || lines.end > range.end {
                 continue;
             }
@@ -1703,7 +1817,7 @@ impl<'a> Writer<'a> {
             spaced_breaks: own.is_some_and(|o| o.spaced_breaks) && !careful,
             references: own.map_or(&[], |o| o.references.as_slice()),
             angled: own.map_or(&[], |o| o.angled.as_slice()),
-            notes: &self.labels,
+            notes: &self.labels.of,
         }
     }
 
@@ -1942,7 +2056,8 @@ impl<'a> Writer<'a> {
         }
         // Notes' marks read back as marks, with a definition each; the
         // labels of notes whose marks it doesn't have, repeated as written,
-        // as such.
+        // as such: found from its references, as a keystroke's text is
+        // looked through, not every note's label looked for.
         let mut marked: HashSet<String> = HashSet::new();
         for node in expected {
             if let Form::Text { runs, .. } = &node.form {
@@ -1959,16 +2074,22 @@ impl<'a> Writer<'a> {
         }
         let mut taken: HashSet<String> = HashSet::new();
         let mut notes = String::new();
-        for label in self.labels.values() {
-            let folded = fold(label);
-            if !folded_text_has(&folded_text(&text), &folded) {
-                continue;
+        let folded_all = if self.labels.folded.is_empty() {
+            String::new()
+        } else {
+            fold(&text)
+        };
+        let (referenced, looked_up) = self.labels.referenced(&folded_all);
+        for (note, folded) in referenced {
+            if !marked.contains(folded) {
+                taken.insert(folded.to_string());
             }
-            if !marked.contains(&folded) {
-                taken.insert(folded);
-            }
-            notes.push_str(&format!("\n\n[^{label}]: x"));
+            notes.push_str(&format!("\n\n[^{}]: x", self.labels.of[&note]));
         }
+        let mut work = self.work.get();
+        work.read_back += 1;
+        work.looked_up += looked_up;
+        self.work.set(work);
         text.push_str(&notes);
         // In a note, a reference is never a mark, as it's read in a
         // definition: every label it has is taken.
@@ -2566,13 +2687,117 @@ pub(crate) fn is_definition(p: &Paragraph) -> bool {
 /// back to check it is read with only those its labels name.
 const MANY_DEFINITIONS: usize = 64;
 
-/// `text`, case folded, for finding labels in it.
-fn folded_text(text: &str) -> String {
-    fold(text)
+/// Those of `notes`, the file's notes' definitions where they were, in the
+/// file's order, that start in `range`: found without looking at the
+/// rest, as a keystroke's writing looks in each gap it writes.
+fn notes_in<'n>(
+    notes: &'n [(Range<usize>, ObjectId, Option<String>)],
+    range: &Range<usize>,
+) -> &'n [(Range<usize>, ObjectId, Option<String>)] {
+    let first = notes.partition_point(|(l, _, _)| l.start < range.start);
+    let end = first + notes[first..].partition_point(|(l, _, _)| l.start <= range.end);
+    &notes[first..end]
 }
 
-/// Whether `text`, folded, has footnote label `label`, folded, as a
-/// reference: `[^label]`.
-fn folded_text_has(text: &str, label: &str) -> bool {
-    text.contains(&format!("[^{label}]"))
+#[cfg(test)]
+mod tests {
+    use doc::{Op, Run};
+
+    use super::*;
+
+    fn neutral() -> (Vec<(ObjectId, Object)>, StyleSheet) {
+        let source = testkit::specs("styles")
+            .expect("spec/styles")
+            .into_iter()
+            .find(|(name, _)| name == "neutral")
+            .expect("spec/styles/neutral.ron")
+            .1;
+        let spec = story::SheetSpec::parse(&source).expect("neutral.ron is a stylesheet");
+        (spec.objects(story::SHEET_AT), StyleSheet::from_spec(&spec))
+    }
+
+    /// The paragraph, in the text or in a note, that has `text`.
+    fn paragraph_with(document: &Document, text: &str) -> ObjectId {
+        document
+            .subtree(document.root())
+            .into_iter()
+            .find(|&id| {
+                document
+                    .paragraph(id)
+                    .is_some_and(|p| p.text.contains(text))
+            })
+            .unwrap_or_else(|| panic!("no paragraph has {text:?}"))
+    }
+
+    /// Types a letter at the start of the paragraph that has `text`.
+    fn type_in(document: &mut Document, text: &str) {
+        let paragraph = paragraph_with(document, text);
+        document
+            .apply(&Op::InsertText {
+                paragraph,
+                offset: 0,
+                text: "x".into(),
+                runs: vec![Run::new(1, Props::new())],
+            })
+            .expect("it types");
+    }
+
+    /// A keystroke's writing does work for what it changed, not for the
+    /// story's size: the paragraph typed in read back, and nothing else;
+    /// the notes' labels as last written; and in the text read back, the
+    /// labels its references have looked up, not every note's. Typing
+    /// where there's no note, in a mark's paragraph and in a note, alike.
+    /// A new note labels them all again, as a story read does. What's
+    /// written is what writing afresh writes.
+    #[test]
+    fn a_keystroke_does_work_for_what_it_changed() {
+        let notes = 200;
+        let mut text = String::new();
+        for i in 0..notes {
+            text.push_str(&format!(
+                "Plain {i}, no note.\n\nMarked {i}, a note.[^n{i}]\n\n[^n{i}]: Note {i}.\n\n"
+            ));
+        }
+        let (objects, sheet) = neutral();
+        let settings = crate::Settings {
+            sheet: &objects,
+            language: None,
+            sizes: &|_| None,
+        };
+        let mut read = crate::read(text.as_bytes(), &settings).expect("it reads");
+        let mut document = read.document.clone();
+        let mut work = |document: &Document| -> Work {
+            let written = read.file.write(document, &sheet).expect("it writes");
+            let mut afresh = crate::read(text.as_bytes(), &settings).expect("it reads");
+            assert_eq!(afresh.file.write(document, &sheet), Ok(written));
+            read.file.cache.as_ref().expect("a writing").work
+        };
+        let as_read = Work {
+            read_back: 0,
+            labelled: notes,
+            looked_up: 0,
+        };
+        assert_eq!(work(&document), as_read);
+        for (typed, looked_up) in [("Plain 100,", 0), ("Marked 100,", 1), ("Note 100.", 0)] {
+            type_in(&mut document, typed);
+            let keystroke = Work {
+                read_back: 1,
+                labelled: 0,
+                looked_up,
+            };
+            assert_eq!(work(&document), keystroke, "typing in {typed:?}");
+        }
+        // A new note, numbered: all labelled again, once.
+        let at = paragraph_with(&document, "Plain 50,");
+        let op = story::note_op(&mut document, at, 3, Props::new(), None, None, "New.");
+        document.apply(&op).expect("a new note");
+        assert_eq!(work(&document).labelled, notes + 1);
+        type_in(&mut document, "Plain 150,");
+        let keystroke = Work {
+            read_back: 1,
+            labelled: 0,
+            looked_up: 0,
+        };
+        assert_eq!(work(&document), keystroke);
+    }
 }
