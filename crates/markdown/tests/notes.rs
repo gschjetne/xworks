@@ -152,6 +152,9 @@ fn untouched_footnotes_are_written_back_byte_for_byte() {
         // character (the fuzz target found one).
         "One[^a b].\n\n[^a b]: Spaced.\n",
         "One[^a\u{1}b].\n\n[^a\u{1}b]: Odd.\n",
+        // Two definitions on a line, neither a note's.
+        "[^q]:[^label]: Two on a line.\n\nAfter.\n",
+        "One[^a].\n\n> [^q]:[^a]: Two on a line.\n",
         // Two lists a definition keeps apart (the fuzz target found it).
         "1. One[^1]\n\n[^1]: Between two lists.\n\n1. Two\n",
         "- One[^1]\n\n[^1]: Between.\n\n- Two\n",
@@ -415,6 +418,10 @@ fn notes_written_afresh_read_back_the_same() {
         // A definition kept in a quote, a blank line after it.
         "> One.\n>\n> [^x]: Kept, and\nlazy.\n>\n> Two[^1].\n>\n> [^1]: First.\n",
         "One[^a\u{1}b] two[^a\u{1}b].\n\n[^a\u{1}b]: Odd, repeated.\n",
+        // Two definitions on a line, neither a note's (the fuzz target
+        // found it).
+        "[^q]:[^label]: Two on a line.\n\nAfter.\n",
+        "One[^a].\n\n> [^q]:[^a]: Two on a line.\n",
         // HTML left open at the end, which would take a definition after it
         // in.
         "One[^1].\n\n[^1]: First.\n\n<!-- left open\n\nto the end\n",

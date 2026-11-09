@@ -200,7 +200,8 @@ pub(crate) fn footnote_labels(text: &str) -> HashSet<String> {
 /// label, folded, whose first reference outside a definition and a
 /// picture's description is followed, or preceded, by a definition, the
 /// first of its label that isn't in another, as one in another is never
-/// a note; with where that definition starts.
+/// a note, nor one that shares its first line with another, as their
+/// lines are one; with where that definition starts.
 /// Those `taken` are none. And every label the file has, folded, which a
 /// new note's label mustn't be.
 fn footnotes(
@@ -213,16 +214,24 @@ fn footnotes(
         return (HashMap::new(), labels);
     }
     let mut referenced: HashSet<String> = HashSet::new();
-    let mut defined: HashMap<String, usize> = HashMap::new();
+    // Each definition: its label, where it starts, the line that starts
+    // on, and whether it's in another.
+    let mut definitions: Vec<(String, usize, usize, bool)> = Vec::new();
+    // The line the last definition started on, found from the one before,
+    // so finding lines takes time in the text's length.
+    let (mut last, mut line) = (start, start);
     let (mut in_definition, mut in_image) = (0usize, 0usize);
     for (event, range) in Parser::new_ext(&text[start..], OPTIONS).into_offset_iter() {
         match event {
             Event::Start(Tag::FootnoteDefinition(label)) => {
                 let label = fold(&label);
                 labels.insert(label.clone());
-                if in_definition == 0 {
-                    defined.entry(label).or_insert(range.start + start);
+                let at = range.start + start;
+                if let Some(i) = text[last..at].rfind(['\n', '\r']) {
+                    line = last + i + 1;
                 }
+                last = at;
+                definitions.push((label, at, line, in_definition > 0));
                 in_definition += 1;
             }
             Event::End(TagEnd::FootnoteDefinition) => {
@@ -238,6 +247,16 @@ fn footnotes(
                 }
             }
             _ => {}
+        }
+    }
+    let mut on_line: HashMap<usize, usize> = HashMap::new();
+    for (_, _, line, _) in &definitions {
+        *on_line.entry(*line).or_default() += 1;
+    }
+    let mut defined: HashMap<String, usize> = HashMap::new();
+    for (label, at, line, nested) in definitions {
+        if !nested && on_line[&line] == 1 {
+            defined.entry(label).or_insert(at);
         }
     }
     let real = defined
@@ -2079,6 +2098,11 @@ impl<'a> Builder<'a> {
     /// as it was.
     fn end_kept(&mut self, _id: ObjectId, range: Range<usize>) {
         let lines = self.index.whole(self.text, &range);
+        // On lines a block kept before it already keeps, as a second
+        // definition on the first's line: kept there.
+        if lines.end <= self.stack.last().expect("open").cursor {
+            return;
+        }
         let depth = self.quotes;
         let source = self.text;
         let k = self.stack.len() - 1;
