@@ -450,8 +450,8 @@ fn tree(pdf: &[u8]) -> Vec<(usize, String, usize)> {
     out
 }
 
-/// Lists, quotes, code and tables nest as tagged PDF nests them: L, LI,
-/// Lbl and LBody; BlockQuote; Code; Table, TR, TH and TD.
+/// Lists, quotes, code, tables and notes nest as tagged PDF nests them:
+/// L, LI, Lbl and LBody; BlockQuote; Code; Table, TR, TH and TD; Note.
 #[test]
 fn blocks_nest_in_the_tags() {
     use Role::*;
@@ -472,6 +472,8 @@ fn blocks_nest_in_the_tags() {
         // A list with nothing drawn in it isn't tagged.
         (List { ordered: true }, None),
         (ListItem, Some(13)),
+        (Note, None),
+        (Paragraph, Some(15)),
     ];
     let structure = Structure {
         language: Some("en".to_string()),
@@ -487,6 +489,7 @@ fn blocks_nest_in_the_tags() {
         (9, "Name"),
         (11, "a"),
         (12, "let x = 1;"),
+        (16, "noted"),
     ]
     .into_iter()
     .enumerate()
@@ -513,13 +516,15 @@ fn blocks_nest_in_the_tags() {
         (1, "TR", 1),
         (2, "TD", 1),
         (0, "Code", 1),
+        (0, "Note", 1),
+        (1, "P", 1),
     ]
     .into_iter()
     .map(|(d, k, n)| (d, k.to_string(), n))
     .collect();
     assert_eq!(found, want);
     let text = squeeze(&pdf_extract::extract_text_from_mem(&pdf).expect("text extracts"));
-    assert!(text.contains("•onequotedNamealetx=1;"), "{text}");
+    assert!(text.contains("•onequotedNamealetx=1;noted"), "{text}");
 }
 
 #[test]

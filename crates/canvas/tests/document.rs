@@ -500,3 +500,83 @@ fn struck_text_and_tasks_draw_their_lines_and_boxes() {
         .count();
     assert_eq!(bullets, 0);
 }
+
+/// The notes sample for pages (spec/documents/m3-notes-pages.ron), in
+/// Neutral's pages: each glyph run's page, its baseline down the page,
+/// its text and the role of the block it points into.
+fn notes_runs() -> (canvas::Pages, Vec<(usize, i64, String, scene::Role)>) {
+    let blocks: Vec<story::BlockSpec> =
+        ron::from_str(&spec("documents", "m3-notes-pages")).expect("a document");
+    let document = story::build(&neutral(), &blocks);
+    let sheet = StyleSheet::of(&document, &StyleSheet::from_spec(&neutral()));
+    let pages = canvas::automatic(&document, &sheet, fonts());
+    let mut runs = Vec::new();
+    for (n, page) in pages.pages.iter().enumerate() {
+        for item in &page.items {
+            let Item::Glyphs(run) = item else { continue };
+            let block = run.source.expect("a source").block as usize;
+            runs.push((
+                n,
+                run.baseline,
+                run.text.clone(),
+                pages.structure.blocks[block],
+            ));
+        }
+    }
+    (pages, runs)
+}
+
+/// Footnotes go at the foot of the pages their marks fall on, below the
+/// text, a long one going on at the next page's foot; endnotes go after
+/// the text, under their title; and each note is tagged a Note, after
+/// the block its mark is in, its paragraphs inside it (M3's W4).
+#[test]
+fn notes_go_where_their_series_put_them_and_are_tagged_notes() {
+    use scene::Role;
+    let (pages, runs) = notes_runs();
+    let structure = &pages.structure;
+    let notes: Vec<usize> = (0..structure.blocks.len())
+        .filter(|&b| structure.blocks[b] == Role::Note)
+        .collect();
+    assert_eq!(notes.len(), 5, "three footnotes and two endnotes");
+    for &note in &notes {
+        // A paragraph is inside it.
+        let inside = (note + 1..structure.blocks.len())
+            .take_while(|&b| {
+                let mut at = structure.parents[b];
+                while let Some(p) = at {
+                    if p as usize == note {
+                        return true;
+                    }
+                    at = structure.parents[p as usize];
+                }
+                false
+            })
+            .count();
+        assert!(inside >= 1, "note {note} holds its paragraphs");
+    }
+    let find = |text: &str| {
+        runs.iter()
+            .find(|r| r.2.contains(text))
+            .unwrap_or_else(|| panic!("{text:?} drawn"))
+    };
+    // The first footnote at the foot of the first page, below its text.
+    let note = find("The Chicago Manual");
+    let text = find("That's only right");
+    assert_eq!((note.0, text.0), (0, 0));
+    assert!(note.1 > text.1, "the note is below the text");
+    assert_eq!(note.3, Role::Paragraph);
+    // The long note goes on at the second page's foot, below the text.
+    let first = find("A note may be long");
+    let rest = find("None of this is stored");
+    assert_eq!((first.0, rest.0), (0, 1));
+    let endnote = find("In Neutral they take");
+    assert!(rest.1 > endnote.1, "the note's rest at the foot");
+    // The endnotes after the text, under their title, a heading.
+    let title = runs
+        .iter()
+        .find(|r| r.2.trim() == "Notes")
+        .expect("the title");
+    assert_eq!(title.3, Role::Heading(1));
+    assert!(endnote.0 == title.0 && endnote.1 > title.1);
+}

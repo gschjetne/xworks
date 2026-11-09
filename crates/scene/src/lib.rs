@@ -424,6 +424,9 @@ pub enum Role {
         /// Whether it's in the table's header.
         header: bool,
     },
+    /// A note, a footnote or an endnote: its blocks, after the block whose
+    /// text has its mark (M3's W4).
+    Note,
 }
 
 /// A document's logical structure: its blocks in reading order, whatever

@@ -600,6 +600,7 @@ fn tag(role: Role, held: &[(usize, Held)]) -> TagKind {
         Role::Row => Tag::TR.into(),
         Role::Cell { header: true } => Tag::TH(TableHeaderScope::Column).into(),
         Role::Cell { header: false } => Tag::TD.into(),
+        Role::Note => Tag::Note.into(),
     }
 }
 
