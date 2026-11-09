@@ -712,34 +712,49 @@ pub fn paginate_with(
     }
     // The pages from before the edit a page past it may start as, by where
     // they start, in order.
-    let mut candidates: std::collections::VecDeque<(usize, Filled)> = match resume {
-        Some(r) => r.before[r.from..]
-            .iter()
-            .enumerate()
-            .filter_map(|(j, page)| r.page(page).map(|p| (r.from + j, p)))
-            .collect(),
-        None => std::collections::VecDeque::new(),
-    };
+    // The pages from before the edit a page past it may start as: those
+    // from `from` on, by where they start, in order, looked at in turn.
+    let mut next_candidate = resume.map_or(0, |r| r.from);
     // Whether the pages from `from` on start as pages before the edit
     // did: if so, those pages from there on are the rest.
     let mut matched = |pages: &mut Vec<Filled>, from: usize| -> bool {
-        let Some(page) = pages.get(from) else {
+        let (Some(r), Some(page)) = (resume, pages.get(from)) else {
             return false;
         };
-        let key = |p: &Filled| (p.start.block, p.start.line);
-        while candidates.front().is_some_and(|(_, c)| key(c) < key(page)) {
-            candidates.pop_front();
+        // Where a page before the edit started, as now, if the edit left
+        // it and it's past the edit.
+        let start = |p: &Filled| -> Option<Start> {
+            if p.start.block < r.blocks.1 {
+                return None;
+            }
+            let mut start = p.start.clone();
+            start.block = shifted(r.blocks, start.block)?;
+            for (n, _) in &mut start.notes {
+                *n = shifted(r.notes, *n)?;
+            }
+            Some(start)
+        };
+        let key = |s: &Start| (s.block, s.line);
+        while let Some(c) = r.before.get(next_candidate) {
+            match start(c) {
+                Some(s) if key(&s) >= key(&page.start) => break,
+                _ => next_candidate += 1,
+            }
         }
-        let Some((j, _)) = candidates.front().filter(|(_, c)| {
-            c.start == page.start
-                && c.style == page.style
-                && c.number == page.number
-                && c.blank == page.blank
-        }) else {
+        let Some(c) = r.before.get(next_candidate) else {
             return false;
         };
-        let r = resume.expect("candidates come of resuming");
-        let rest: Option<Vec<Filled>> = r.before[*j..].iter().map(|p| r.page(p)).collect();
+        if start(c).as_ref() != Some(&page.start)
+            || c.style != page.style
+            || c.number != page.number
+            || c.blank != page.blank
+        {
+            return false;
+        }
+        let rest: Option<Vec<Filled>> = r.before[next_candidate..]
+            .iter()
+            .map(|p| r.page(p))
+            .collect();
         match rest {
             Some(rest) => {
                 pages.truncate(from);

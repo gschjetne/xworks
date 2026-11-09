@@ -398,3 +398,90 @@ fn a_sheet_from_before_notes_takes_the_programs_series() {
     command(&mut editor, "undo");
     assert!(editor.sheet().notes.is_empty());
 }
+
+/// What `editor`'s pages draw, page by page, and its structure: as text,
+/// to compare.
+fn drawn(editor: &Editor) -> (Vec<String>, String) {
+    let pages = editor.pages();
+    (
+        pages
+            .pages
+            .iter()
+            .map(|p| format!("{:?} {:?} {:?}", p.width, p.height, p.items))
+            .collect(),
+        format!("{:?}", pages.structure),
+    )
+}
+
+/// On pages, footnotes go at the foot of their marks' pages, and the
+/// pages an edit pours again from the page it can first reach are those
+/// pouring the document afresh gives: typing, a note put in early that
+/// numbers every one after it again, a note's text grown long enough to
+/// go on at the next page's foot, and a mark deleted with its note.
+#[test]
+fn pages_poured_again_after_edits_are_pages_poured_afresh() {
+    let res = res("pages-afresh");
+    let sample: Vec<BlockSpec> = ron::from_str(
+        &std::fs::read_to_string(
+            testkit::workspace_root().join("spec/documents/m3-notes-pages.ron"),
+        )
+        .expect("the sample"),
+    )
+    .expect("a document");
+    let mut blocks: Vec<BlockSpec> = sample
+        .iter()
+        .cycle()
+        .take(sample.len() * 3)
+        .cloned()
+        .collect();
+    blocks.insert(sample.len() * 2 + 1, body("Deep in the document."));
+    // Early in the document, and late, on a page pouring is taken up from.
+    for at in [
+        ("How much of a page notes may take", 4),
+        ("Deep in the document.", 4),
+    ] {
+        edits_pour_as_afresh(&res, &blocks, at);
+    }
+}
+
+/// `blocks` edited at `at`, on pages: after each edit, pages as pouring
+/// afresh gives them.
+fn edits_pour_as_afresh(res: &Arc<Resources>, blocks: &[BlockSpec], at: (&str, u32)) {
+    let mut editor = editor(res, blocks, at, false);
+    let afresh = |editor: &Editor| {
+        let start = Start {
+            document: editor.document().to_snapshot(),
+            undo: Vec::new(),
+            redo: Vec::new(),
+            anchor: (editor.document().paragraphs()[0].0, 0, false),
+            focus: (editor.document().paragraphs()[0].0, 0, false),
+            scroll: 0,
+            goal: None,
+            typing: false,
+            pending: Props::new(),
+            chrome: None,
+        };
+        drawn(&Editor::resume(res.clone(), &start, (900.0, 700.0)).expect("a document"))
+    };
+    assert!(editor.pages().pages.len() >= 5, "pages enough");
+    type_in(&mut editor, "typed in ");
+    assert_eq!(drawn(&editor), afresh(&editor), "after typing");
+    command(&mut editor, "insert-footnote");
+    type_in(&mut editor, "A note put in early.");
+    key(&mut editor, Key::Escape, false);
+    assert_eq!(drawn(&editor), afresh(&editor), "after a note put in");
+    // Into that note again, and its text grown long.
+    key(&mut editor, Key::Left, true);
+    key(&mut editor, Key::Enter, false);
+    for _ in 0..12 {
+        type_in(
+            &mut editor,
+            " A sentence more of the note, which grows until it goes on at the next page's foot.",
+        );
+    }
+    key(&mut editor, Key::Escape, false);
+    assert_eq!(drawn(&editor), afresh(&editor), "after a note grown");
+    // The mark deleted, with its note.
+    key(&mut editor, Key::Backspace, false);
+    assert_eq!(drawn(&editor), afresh(&editor), "after a mark deleted");
+}

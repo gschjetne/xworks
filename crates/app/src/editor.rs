@@ -962,7 +962,8 @@ impl Editor {
             }
             block
         };
-        let (units, mut blocks) = if same_flow && self.laid.blocks.len() == self.laid.units.len() {
+        let kept = same_flow && self.laid.blocks.len() == self.laid.units.len();
+        let (units, mut blocks) = if kept {
             let units = std::mem::take(&mut self.laid.units);
             let mut blocks = std::mem::take(&mut self.laid.blocks);
             for &k in &todo {
@@ -989,6 +990,42 @@ impl Editor {
             View::Draft => canvas::Chain::column(width),
         };
         let hyphenation = self.res.hyphenation();
+        // Where the blocks are kept, pouring is taken up from the page the
+        // edit can first reach: the blocks changed are those of the
+        // paragraphs laid out again, and those holding the marks of the
+        // notes among them.
+        let before = std::mem::take(&mut self.laid.pages);
+        let mut changed: Option<(usize, usize)> = None;
+        let mut notes_changed: Option<(usize, usize)> = None;
+        let widen = |range: &mut Option<(usize, usize)>, at: usize| {
+            *range = Some(range.map_or((at, at + 1), |(a, z)| (a.min(at), z.max(at + 1))));
+        };
+        if kept && !afresh {
+            for &k in &todo {
+                let p = &paragraphs[k];
+                if p.place.foot {
+                    let Some(&n) = p.place.note.and_then(|id| foot.index.get(&id)) else {
+                        continue;
+                    };
+                    widen(&mut notes_changed, n);
+                    if let Some(u) = blocks.iter().position(|b| b.notes.iter().any(|m| m.1 == n)) {
+                        widen(&mut changed, u);
+                    }
+                    continue;
+                }
+                widen(&mut changed, units.partition_point(|r| r.end <= k));
+            }
+        }
+        let resume = changed.and_then(|(first, end)| {
+            let from = canvas::resume_page(&before, &blocks, first)?;
+            let (a, z) = notes_changed.unwrap_or((0, 0));
+            Some(canvas::Resume {
+                before: &before,
+                from,
+                blocks: (first, end, end),
+                notes: (a, z, z),
+            })
+        });
         let (pages, reset) = canvas::pour(
             composed.as_ref().unwrap_or(&self.document),
             &self.sheet,
@@ -999,7 +1036,7 @@ impl Editor {
             &units,
             &mut blocks,
             &foot,
-            None,
+            resume.as_ref(),
         );
         let mut tops = Vec::with_capacity(pages.len());
         let mut top = 0;
