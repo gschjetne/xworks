@@ -23,8 +23,9 @@ fn book_1() -> SheetSpec {
     spec("styles/versions", "book-1")
 }
 
+/// Book's version 2, stage 9's follow-up's, kept since W2's version 3.
 fn book_2() -> SheetSpec {
-    let book = spec("styles", "book");
+    let book = spec("styles/versions", "book-2");
     assert_eq!(book.version, 2, "Book's version 2 is this follow-up's");
     book
 }

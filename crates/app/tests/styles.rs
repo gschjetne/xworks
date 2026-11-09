@@ -523,10 +523,10 @@ fn rows(editor: &Editor) -> Vec<String> {
     editor.panel().expect("a panel").1.to_vec()
 }
 
-/// A document copied from Book 1, its Body changed, takes Book 2 three-way
-/// (review sjj5ak5a): the panel shows only what Book 2 changed, Table
-/// Header and the quote's space, and taking it keeps the Body change;
-/// Undo takes the update back whole.
+/// A document copied from Book 1, its Body changed, takes the current Book
+/// three-way (review sjj5ak5a): the panel shows only what Book changed
+/// since, Table Header and the quote's space among it, and taking it keeps
+/// the Body change; Undo takes the update back whole.
 #[test]
 fn an_update_takes_only_what_the_newer_version_changed() {
     let res = res("app-styles-three-way");
@@ -564,7 +564,8 @@ fn an_update_takes_only_what_the_newer_version_changed() {
     );
     key(&mut editor, Key::Enter, false, false);
     let sheet = editor.sheet();
-    assert_eq!(sheet.origin, Some(("Book".to_string(), 2)));
+    // Book as it is now, version 3 since its page styles (M3's W2).
+    assert_eq!(sheet.origin, Some(("Book".to_string(), 3)));
     assert!(sheet.table_header().is_some_and(|s| s.italic));
     assert_eq!(sheet.blocks.quote_space, 7 * POINT + POINT / 5);
     assert_eq!(sheet.default_style().size, 12 * POINT, "its own change");

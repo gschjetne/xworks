@@ -1,0 +1,50 @@
+// A chapter's page style (M3's W2, review dkvf0b3a), in a document given
+// Book: Heading 1 starts a right-hand page in Chapter opening, its style's
+// break; the first chapter's own break puts it in Front matter, numbered
+// in Roman numerals, and restarts the numbers at 3; the second chapter
+// opens on a right-hand page after a blank one, numbered on. The status
+// bar says the page as it's printed. Clear Formatting and another style
+// applied leave a paragraph's own break, which isn't formatting; taken
+// away, the paragraph's break is its style's again.
+(
+    size: (1100, 760),
+    events: [
+        CommandWith("replace-stylesheet", [Text("app:Book")]),
+        Key("Primary+1"),
+        Type("One"),
+        Key("Enter"),
+        Type("Text."),
+        Key("Primary+Home"),
+        Status("Page 1 of 1   ·   Heading 1   ·   19 pt   ·   2 words"),
+        // The chapter's own page style and number.
+        CommandWith("page-break-style", [Text("Front matter")]),
+        Status("Page i   ·   Heading 1   ·   19 pt   ·   2 words"),
+        CommandWith("page-break-numbers", [Text("restart")]),
+        CommandWith("page-break-number", [Text("3")]),
+        Status("Page iii   ·   Heading 1   ·   19 pt   ·   2 words"),
+        // Clear Formatting and a style applied leave its break.
+        Command("clear-formatting"),
+        Key("Primary+2"),
+        Key("Primary+1"),
+        Status("Page iii   ·   Heading 1   ·   19 pt   ·   2 words"),
+        // The second chapter: a right-hand page after iii is 5, after a
+        // blank one, in Chapter opening, numbered in figures.
+        Key("Primary+End"),
+        Key("Enter"),
+        Key("Primary+1"),
+        Type("Two"),
+        Status("Page 5 of 5   ·   Heading 1   ·   19 pt   ·   3 words"),
+        // Its break taken away, the first chapter's is its style's again.
+        Key("Primary+Home"),
+        CommandWith("page-break-side", [Text("style")]),
+        Status("Page 1 of 3   ·   Heading 1   ·   19 pt   ·   3 words"),
+        Key("Primary+Z"),
+        Status("Page iii   ·   Heading 1   ·   19 pt   ·   3 words"),
+    ],
+    expect: [("Heading 1", "One"), ("Body", "Text."), ("Heading 1", "Two")],
+    props: [
+        ("One", "page-break-number", Some("3")),
+        ("Text.", "page-break-number", None),
+        ("Two", "page-break-number", None),
+    ],
+)

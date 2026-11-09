@@ -4,14 +4,22 @@
 // on a wide margin with generous leading; headings in Alegreya's small
 // capitals, and quotes set off by a quiet rule.
 //
+// Its pages are as Book's, but for chapters (M3's W2; project owner,
+// 2026-10-31, review 65vs1375): two-sided, their margins mirrored, a
+// little wider inside than out; and each chapter, which Heading 1
+// starts, on the next page, whichever side, a chapter opening that
+// starts lower, followed by the pages the rest are on.
+//
 // Lengths are Pt(...), Mm(...) or In(...); colours are #rrggbb, or a
 // colour below by name. `Some(...)` may be left out around a value.
 (
     name: "Literary",
     // Version 2 has Table Header, and gives every style and part a role,
     // so a document's own renamed still matches it (M2's stage 9's
-    // follow-up, review sjj5ak5a); version 1 is kept in versions/.
-    version: 2,
+    // follow-up, review sjj5ak5a). Version 3 has two-sided pages and
+    // chapters on the next page (M3's W2). Versions 1 and 2 are kept in
+    // versions/.
+    version: 3,
     faces: [
         (name: "Text", role: "text", family: "Alegreya"),
         (name: "Heading", role: "heading", family: "Alegreya SC"),
@@ -32,8 +40,24 @@
         (name: "Bullets", role: "bullets", bullets: ["–", "·"], indent: Pt(20), gap: Pt(6)),
         (name: "Numbers", role: "numbers", numbers: "1.", indent: Pt(20), gap: Pt(6)),
     ],
-    // A4, its text a little under 140 mm wide.
-    page: (width: Mm(210), height: Mm(297), top: Mm(30), bottom: Mm(34), left: Mm(36), right: Mm(36)),
+    // A4, its text a little under 140 mm wide, on every page.
+    pages: [
+        // The pages most of a document is on. Inside, at the binding, the
+        // margin is wider by 6 mm than outside.
+        (
+            name: "Pages",
+            role: "page",
+            mirrored: true,
+            width: Mm(210),
+            height: Mm(297),
+            top: Mm(30),
+            bottom: Mm(34),
+            left: Mm(39),
+            right: Mm(33),
+        ),
+        // A chapter's first page, its heading a quarter of the way down.
+        (name: "Chapter opening", role: "chapter-opening", based_on: "Pages", next: "Pages", top: Mm(74)),
+    ],
     defaults: (face: "Text", size: Pt(12), colour: "Ink", line_height: 1380),
     paragraph: [
         (name: "Body", role: "body", space_after: Pt(7)),
@@ -47,6 +71,9 @@
             colour: "Accent",
             space_before: Pt(24),
             space_after: Pt(12),
+            // A chapter starts on the next page, a chapter opening.
+            page_break: Page,
+            page_break_style: "Chapter opening",
         ),
         (
             name: "Heading 2",

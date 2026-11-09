@@ -6,6 +6,14 @@
 // set apart by size, italic and space rather than weight. A paragraph
 // that opens a section takes "First Paragraph", without the indent.
 //
+// Its pages are a book's (M3's W2; project owner, 2026-10-31, review
+// 65vs1375): two-sided, their margins mirrored, a little wider inside
+// for the binding than outside; a title page, a third of the way down;
+// front matter numbered in small Roman numerals; and each chapter, which
+// Heading 1 starts, on a right-hand page, its first page a chapter
+// opening that starts lower, followed by chapter pages numbered in
+// figures. The first chapter's heading restarts the numbers at 1.
+//
 // Lengths are Pt(...), Mm(...) or In(...); colours are #rrggbb, or a
 // colour below by name. `Some(...)` may be left out around a value.
 (
@@ -13,8 +21,10 @@
     // Version 2 sets extracts off with space above and below, has Table
     // Header, and gives every style and part a role, so a document's own
     // renamed still matches it (M2's stage 9's follow-up, review
-    // sjj5ak5a); version 1 is kept in versions/.
-    version: 2,
+    // sjj5ak5a). Version 3 has a book's page styles, chained, a Title,
+    // and chapters on right-hand pages (M3's W2). Versions 1 and 2 are
+    // kept in versions/.
+    version: 3,
     faces: [
         (name: "Text", role: "text", family: "EB Garamond"),
         (name: "Heading", role: "heading", family: "EB Garamond"),
@@ -34,8 +44,33 @@
         (name: "Bullets", role: "bullets", bullets: ["•", "◦"], indent: Mm(6), gap: Pt(5)),
         (name: "Numbers", role: "numbers", numbers: "1.", indent: Mm(6), gap: Pt(5)),
     ],
-    // A5, its text block a little above the middle.
-    page: (width: Mm(148), height: Mm(210), top: Mm(17), bottom: Mm(23), left: Mm(17), right: Mm(17)),
+    // A5, its text block a little above the middle, the same width on
+    // every page: a book's pages, each followed by the next of the chain.
+    // Each is based on Chapter pages, which gives the page whole.
+    pages: [
+        // A title a third of the way down; it counts as page i.
+        (name: "Title page", role: "first-page", based_on: "Chapter pages", next: "Front matter", numbers: "i", top: Mm(70)),
+        // Contents, a foreword: numbered i, ii, iii, as a book's front
+        // matter is, so the first chapter can start at 1.
+        (name: "Front matter", role: "front-matter", based_on: "Chapter pages", next: "Front matter", numbers: "i"),
+        // A chapter's first page, its heading sunk a little below the
+        // middle of the top half.
+        (name: "Chapter opening", role: "chapter-opening", based_on: "Chapter pages", next: "Chapter pages", top: Mm(58)),
+        // The pages most of a book is on. Inside, at the binding, the
+        // margin is wider by 4 mm than outside.
+        (
+            name: "Chapter pages",
+            role: "page",
+            numbers: "1",
+            mirrored: true,
+            width: Mm(148),
+            height: Mm(210),
+            top: Mm(17),
+            bottom: Mm(23),
+            left: Mm(19),
+            right: Mm(15),
+        ),
+    ],
     defaults: (face: "Text", size: Pt(11.5), colour: "Ink", line_height: 1250),
     paragraph: [
         // Justified, so hyphenated; each paragraph's first line indented
@@ -51,6 +86,9 @@
             align: Center,
             space_before: Pt(28),
             space_after: Pt(16),
+            // A chapter starts on a right-hand page, a chapter opening.
+            page_break: Right,
+            page_break_style: "Chapter opening",
         ),
         (
             name: "Heading 2",
@@ -90,6 +128,9 @@
         // a book sets them and its headings, not bold, which it keeps for
         // little.
         (name: "Table Header", role: "table-header", based_on: "Body", italic: true),
+        // A book's title, on its title page: large, centred, in the text's
+        // own face, as the headings are.
+        (name: "Title", role: "title", based_on: "Heading", size: Pt(26), align: Center, space_after: Pt(18)),
         // What every heading shares: the text's own face, regular, kept
         // with what follows.
         (name: "Heading", role: "heading", face: "Heading", keep_with_next: true, line_height: 1150),

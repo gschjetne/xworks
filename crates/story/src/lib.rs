@@ -1370,6 +1370,9 @@ pub enum BlockSpec {
     Table(Vec<String>, Vec<Vec<Vec<(String, Props)>>>),
     /// A rule across the text, as Markdown's thematic break.
     Rule,
+    /// A paragraph with properties of its own, such as a page break: its
+    /// style's name, its properties, and its text.
+    Styled(String, Props, Vec<(String, Props)>),
 }
 
 /// A document in the stylesheet `spec` gives, whose story holds
@@ -1504,6 +1507,10 @@ fn objects_of(
             }
         }
         BlockSpec::Rule => out.push((id, container(Kind::Rule, Props::new()))),
+        BlockSpec::Styled(style, props, runs) => {
+            let style = style_named(document, style);
+            out.push((id, paragraph_object(parent, style, runs, props.clone())));
+        }
     }
     id
 }

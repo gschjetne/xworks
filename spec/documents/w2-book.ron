@@ -1,0 +1,78 @@
+// A short book in Book (M3's W2), for the scene that shows its chain of
+// page styles: a title page, front matter numbered in Roman numerals, its
+// contents on a right-hand page, and two chapters, each opening on a
+// right-hand page, the first restarting the numbers at 1, the second
+// after a blank page, as its first chapter ends on a right-hand one.
+// Paragraphs name styles by name; a Styled paragraph has properties of
+// its own, as a page break. The text is xWorks' own.
+[
+    Paragraph("Title", [("The Shape of a Page", {})]),
+    Styled("First Paragraph", {"align": Text("center")}, [("A short book about pages, set in xWorks", {"italic": Bool(true)})]),
+    Styled("First Paragraph", {"align": Text("center"), "page-break": Text("page")}, [
+        ("Set in EB Garamond on A5 pages, two-sided: a title page, front matter numbered in Roman numerals, and chapters on right-hand pages, as Book's page styles have them.", {}),
+    ]),
+    Styled("Heading 2", {"page-break": Text("right")}, [("Contents", {})]),
+    Paragraph("First Paragraph", [("Foreword", {})]),
+    Paragraph("First Paragraph", [("One: The column", {})]),
+    Paragraph("First Paragraph", [("Two: The margins", {})]),
+    Styled("Heading 2", {"page-break": Text("page")}, [("Foreword", {})]),
+    Paragraph("First Paragraph", [
+        ("A book is made of pages before it is made of words. Each page answers the same questions the same way: how wide the column is, where it sits on the paper, where a chapter starts and how its pages are counted. The answers are a page style, and a book is a chain of them.", {}),
+    ]),
+    Styled("Heading 1", {"page-break-number": Int(1)}, [("One: The column", {})]),
+    Paragraph("First Paragraph", [
+        ("A column of text is read a line at a time, and the eye must find the start of the next line without hunting for it. A comfortable line holds between forty-five and seventy-five characters; on a page this small, about sixty-five. Shorter lines break the reader's rhythm, and the words crowd the ends of them; longer ones make the return to the next line a search.", {}),
+    ]),
+    Paragraph("Body", [
+        ("Justified text fills the column from edge to edge, so the page reads as a block. Its lines are broken together, as a paragraph, so that no line is much looser than its neighbours, and words are hyphenated where a line would otherwise gape. Ragged text keeps the spaces between its words even instead, and lets the right edge go where it will.", {}),
+    ]),
+    Paragraph("Body", [
+        ("Paragraphs in a book are told apart by an indent rather than by space between them, which would cut the column into pieces. The first paragraph after a heading has no indent: nothing comes before it to set it apart from. The indent is about an em, the width of the type's own size, so it scales with the text.", {}),
+    ]),
+    Paragraph("Body", [
+        ("The leading, the space from one baseline to the next, is a little more than the type's size. Too little, and the lines touch one another's ascenders and descenders; too much, and the column falls apart into strips. Small pages take a little less than large ones, as their lines are shorter and the eye has less far to travel back.", {}),
+    ]),
+    Paragraph("Body", [
+        ("A column that is too tall for its width looks like a ribbon; one too short looks like a smear. The proportions of the column follow the proportions of the page, and the page's follow the hand that holds it. A book is held open, two pages at once, and its columns are seen in pairs.", {}),
+    ]),
+    Paragraph("Body", [
+        ("That is why a book's margins are mirrored. On a right-hand page the inside margin, at the binding, is on the left; on a left-hand page, on the right. A spread is two columns set between the binding and the outer edges, and each page's margins are the other's, reflected.", {}),
+    ]),
+    Paragraph("Body", [
+        ("The inside margin is often the narrower, as the two together make the gutter between the columns. A book bound with glue loses some of it into the spine, so its inside margin is made wider instead, enough for the column to stay clear of the fold when the book lies open on a table.", {}),
+    ]),
+    Paragraph("Body", [
+        ("Where a chapter starts is a decision about pages, not words. A chapter opens on a right-hand page, the page a reader sees first when they turn to it, and lower than the pages after it, so the start of a new part reads as one. When the chapter before ends on a right-hand page, a blank page comes between them.", {}),
+    ]),
+    Paragraph("Body", [
+        ("The blank page is counted, as every leaf of a book is, and numbered, though its number isn't shown. Its number is the one the page would have had; the chapter after it takes the next. Sides go by number: odd pages on the right, even ones on the left, so the numbers say which side a page is on.", {}),
+    ]),
+    Paragraph("Body", [
+        ("The front matter, the title page, the contents and a foreword, is numbered in small Roman numerals, and the first chapter starts again at one. So a reference to page twelve means the twelfth page of the text, however long the front matter turns out to be once it's done.", {}),
+    ]),
+    Paragraph("Body", [
+        ("None of this is set by hand. A chapter's heading says that it starts a right-hand page in a chapter opening; the chapter opening says that chapter pages follow it; and they follow themselves until the next chapter's heading says otherwise. The pages fall where the chain puts them.", {}),
+    ]),
+    Paragraph("Body", [
+        ("A page break of a paragraph's own says the same for one place: here, a new page, or the next on a side, in this page style, from this number. It stays with the paragraph it was set on, as structure does, whatever happens to the paragraph's looks; a new paragraph after it doesn't take it along, and clearing the paragraph's formatting leaves it.", {}),
+    ]),
+    Paragraph("Body", [
+        ("Where a page breaks depends only on what comes before it. A change late in a book never moves a page before it, so the front matter and the early chapters stay where they were while the last one is still being written, and a reference to an early page stays true.", {}),
+    ]),
+    Paragraph("Body", [
+        ("A heading stays with the start of what follows it, so it never ends a page alone; but it never follows a paragraph across a break, as the break says that paragraph starts a page of its own. A heading at the foot of a chapter, before the next one, stays where it is.", {}),
+    ]),
+    Paragraph("Body", [
+        ("If a page style's pages were another width than the chain's others, a paragraph that crosses onto one would be set again there, from the page's first line, at its width; in a book they're all one width, and a paragraph runs across them as it was set.", {}),
+    ]),
+    Paragraph("Body", [
+        ("And the next chapter, as this one ends on a right-hand page, opens after a blank one.", {}),
+    ]),
+    Paragraph("Heading 1", [("Two: The margins", {})]),
+    Paragraph("First Paragraph", [
+        ("The margins hold the column in place on the paper. Below the column, the margin is deeper than above it, so the column sits a little above the middle of the page, where the eye expects it to be; a column at the true middle looks as if it has slipped.", {}),
+    ]),
+    Paragraph("Body", [
+        ("Outside, the margin gives the thumbs room to hold the book without covering the text. Inside, it keeps the column clear of the binding. Above, it leaves room for a running head, the book's title or the chapter's, and below, for the page's number.", {}),
+    ]),
+]

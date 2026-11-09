@@ -11,6 +11,7 @@
 //!   digits and `-`.
 //! - A scene renders the same pixels every time, on every platform.
 
+mod book;
 mod chrome;
 mod drawing;
 mod mockups;
@@ -368,6 +369,34 @@ pub fn scenes() -> &'static [Scene] {
             description: "the stylesheets' sample in Manuscript: double-spaced, for submissions, its first two pages, at 96 pixels per inch",
             ppi: 96.0,
             page: stylesheets::manuscript,
+            pages: None,
+        },
+        Scene {
+            name: "book-pages",
+            description: "Book's chain of page styles (M3's W2): a short book's pages, five to a row, each captioned with its number as printed and its page style: a title page, front matter in Roman numerals, its contents on a right-hand page, a first chapter on a right-hand chapter opening from 1, and a second after a blank page, at 48 pixels per inch",
+            ppi: 48.0,
+            page: book::book_sheet,
+            pages: Some(book::book_pages),
+        },
+        Scene {
+            name: "draft-breaks",
+            description: "the short book in Book as a draft: each page break a thin line across the column saying what page it starts, in what page style and from what number",
+            ppi: 96.0,
+            page: book::draft_breaks,
+            pages: None,
+        },
+        Scene {
+            name: "chrome-page-tab",
+            description: "the Page tab in a chapter's heading in Book: it starts a right-hand page in Chapter opening, as its style says, restarting the numbers at 1, its own; and the page style of its page, Chapter opening, mirrored, followed by Chapter pages",
+            ppi: 96.0,
+            page: book::page_tab,
+            pages: None,
+        },
+        Scene {
+            name: "chrome-style-pages",
+            description: "the Style tab showing Book's page styles: Chapter opening, based on Chapter pages and followed by them, each value with where it comes from, and the list of page styles open",
+            ppi: 96.0,
+            page: book::style_pages,
             pages: None,
         },
         Scene {
