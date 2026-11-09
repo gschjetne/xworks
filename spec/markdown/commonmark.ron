@@ -23,8 +23,8 @@
     ],
     footnotes: [
         (
-            file: "pulldown-cmark-0.13.5-footnotes.txt",
-            url: "https://raw.githubusercontent.com/pulldown-cmark/pulldown-cmark/v0.13.5/pulldown-cmark/specs/footnotes.txt",
+            file: "pulldown-cmark-0.13.6-footnotes.txt",
+            url: "https://raw.githubusercontent.com/pulldown-cmark/pulldown-cmark/v0.13.6/pulldown-cmark/specs/footnotes.txt",
             sha256: "9dec0c90f0ce76fe2da8dc0af0e343d0382ed5855408e2ca8167b8132d271bd6",
         ),
     ],
