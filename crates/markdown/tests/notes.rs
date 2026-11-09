@@ -148,6 +148,10 @@ fn untouched_footnotes_are_written_back_byte_for_byte() {
         "One[^1].\n[^1]: Duplicate first.\n[^1]: Duplicate second.\n",
         "- An item[^1]\n\n  [^1]: In the item.\n",
         "Crlf[^1].\r\n\r\n[^1]: Note.\r\n",
+        // Labels pulldown-cmark reads, with a space or a control
+        // character (the fuzz target found one).
+        "One[^a b].\n\n[^a b]: Spaced.\n",
+        "One[^a\u{1}b].\n\n[^a\u{1}b]: Odd.\n",
         // Two lists a definition keeps apart (the fuzz target found it).
         "1. One[^1]\n\n[^1]: Between two lists.\n\n1. Two\n",
         "- One[^1]\n\n[^1]: Between.\n\n- Two\n",
@@ -410,6 +414,7 @@ fn notes_written_afresh_read_back_the_same() {
         "[^a]: A, with one inside.\n\n    [^b]: Inside.\n\nOne[^a] two[^b].\n\n[^b]: B.\n",
         // A definition kept in a quote, a blank line after it.
         "> One.\n>\n> [^x]: Kept, and\nlazy.\n>\n> Two[^1].\n>\n> [^1]: First.\n",
+        "One[^a\u{1}b] two[^a\u{1}b].\n\n[^a\u{1}b]: Odd, repeated.\n",
         // HTML left open at the end, which would take a definition after it
         // in.
         "One[^1].\n\n[^1]: First.\n\n<!-- left open\n\nto the end\n",

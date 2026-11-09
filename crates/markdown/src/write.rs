@@ -437,13 +437,20 @@ fn labels(document: &Document, taken: &HashSet<String>) -> HashMap<ObjectId, Str
 }
 
 /// Whether `label` can be a footnote's: some characters, no space, nor
-/// what would end it.
+/// what would end it; or else, as a label read from a file may have
+/// more, whether pulldown-cmark reads it as one.
 fn valid_label(label: &str) -> bool {
-    !label.is_empty()
+    let plain = !label.is_empty()
         && label.chars().count() <= 100
         && !label
             .chars()
-            .any(|c| c.is_whitespace() || c.is_control() || matches!(c, '[' | ']' | '\\' | '^'))
+            .any(|c| c.is_whitespace() || c.is_control() || matches!(c, '[' | ']' | '\\' | '^'));
+    plain || {
+        let probe = format!("x[^{label}]\n\n[^{label}]: y\n");
+        pulldown_cmark::Parser::new_ext(&probe, crate::OPTIONS).any(
+            |e| matches!(e, pulldown_cmark::Event::FootnoteReference(l) if fold(&l) == fold(label)),
+        )
+    }
 }
 
 impl<'a> Writer<'a> {
