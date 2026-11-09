@@ -736,6 +736,12 @@ impl<'a> Setter<'a> {
             let original = &paragraphs[k];
             let mut laid: Option<ParagraphLayout> = None;
             for &(line, width) in set {
+                // Set from its start at the width it was laid out for, it's
+                // as it was laid out, as pouring took its lines.
+                if laid.is_none() && width == original.place.body {
+                    laid = Some(original.clone());
+                    continue;
+                }
                 let entries = self
                     .flows
                     .entry(width)
