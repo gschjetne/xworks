@@ -154,6 +154,9 @@ fn untouched_footnotes_are_written_back_byte_for_byte() {
         "One[^a\u{1}b].\n\n[^a\u{1}b]: Odd.\n",
         // Two definitions on a line, neither a note's.
         "[^q]:[^label]: Two on a line.\n\nAfter.\n",
+        // A definition before HTML left open at the end, where it was
+        // (the fuzz target found it).
+        "One[^1].\n\n[^1]: First.\n   \n\n \n<!-- left open\n\n",
         // A last line of what's blank but not a space (the fuzz target
         // found it).
         "One[^1].\n\n[^1]: First.\n\u{b}\u{b}",

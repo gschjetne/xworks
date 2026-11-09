@@ -536,7 +536,7 @@ impl<'a> Writer<'a> {
         let top = self.open.last()?;
         if top.frame == Frame::Root
             && top.next + 1 == top.children.len()
-            && let Some(note) = self.note_before_open_end(child)
+            && let Some(note) = self.note_before_open_end(child, self.kept_gap(child))
         {
             return Some(note);
         }
@@ -557,7 +557,9 @@ impl<'a> Writer<'a> {
     /// The first note not yet written, if `child`, the story's last block,
     /// is HTML kept as written that takes in what follows it, as a comment
     /// left open: a definition written after it would be its text.
-    fn note_before_open_end(&self, child: ObjectId) -> Option<ObjectId> {
+    /// Those whose definitions the file's text `gap` before it has, which
+    /// are written there, aren't.
+    fn note_before_open_end(&self, child: ObjectId, gap: Option<Range<usize>>) -> Option<ObjectId> {
         let p = self.document.paragraph(child)?;
         if p.props.get(keys::SOURCE) != Some(&Value::Text("html".to_string())) {
             return None;
@@ -572,10 +574,40 @@ impl<'a> Writer<'a> {
         if ends {
             return None;
         }
+        let in_gap = |note: ObjectId| {
+            gap.as_ref().is_some_and(|g| {
+                self.notes
+                    .iter()
+                    .any(|(l, n, _)| *n == note && l.start >= g.start && l.end <= g.end)
+            })
+        };
         self.document
             .subtree(self.document.root())
             .into_iter()
-            .find(|&id| self.document.is_note(id) && !self.emitted.contains(&id))
+            .find(|&id| self.document.is_note(id) && !self.emitted.contains(&id) && !in_gap(id))
+    }
+
+    /// The file's text [`Writer::separate`] writes before `id` as the file
+    /// had it, if it does: what's between the block written before it and
+    /// it, or before it, the first in the story.
+    fn kept_gap(&self, id: ObjectId) -> Option<Range<usize>> {
+        let top = self.open.last()?;
+        let src = self.file.sources.get(&id)?;
+        if !top.original || src.lines.is_empty() {
+            return None;
+        }
+        match top.prev {
+            None => (top.frame == Frame::Root && src.prev.is_none())
+                .then(|| self.file.front.as_ref().map_or(0, |f| f.end)..src.lines.start),
+            Some((prev, _)) => {
+                let had = self.file.sources.get(&prev)?;
+                (src.prev == Some(prev)
+                    && src.parent == top.id
+                    && !had.lines.is_empty()
+                    && had.lines.end <= src.lines.start)
+                    .then_some(had.lines.end..src.lines.start)
+            }
+        }
     }
 
     /// Opens note `note`'s definition as a block of the innermost
@@ -841,7 +873,10 @@ impl<'a> Writer<'a> {
                     && !self.defined_between(before, c))
                 // HTML left open at the end, with a note's definition to
                 // go before it.
-                && !(end + 1 == top.children.len() && self.note_before_open_end(c).is_some());
+                && !(end + 1 == top.children.len()
+                    && self
+                        .note_before_open_end(c, Some(sources[&before].lines.end..sources[&c].lines.start))
+                        .is_some());
             if !fits {
                 break;
             }
