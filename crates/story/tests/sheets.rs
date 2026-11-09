@@ -125,6 +125,98 @@ fn every_stylesheet_reads_and_has_what_documents_need() {
     }
 }
 
+/// Every sheet that comes with xWorks has its notes (M3's W4): Footnotes,
+/// at the foot of the page, and Endnotes, after the document, each a named
+/// part setting its notes' text in Note Text and its marks' numbers in
+/// Note Reference; notes that name no series are footnotes; and a sheet
+/// from before notes takes the program's series, but for their text's
+/// style, which is the program's sheet's.
+#[test]
+fn every_stylesheet_has_footnotes_and_endnotes() {
+    use story::{NoteNumbering, NotePlace, Numbering};
+    for (name, spec) in stylesheets() {
+        let document = story::new_document(&spec);
+        let sheet = StyleSheet::from_spec(&spec);
+        let text = Some(id(&document, "Note Text"));
+        let foot = sheet.footnotes();
+        assert_eq!(
+            foot.id,
+            Some(named(&document, doc::StyleKind::Notes, "Footnotes")),
+            "{name}"
+        );
+        assert_eq!(foot.place, NotePlace::Page, "{name}");
+        assert_eq!(foot.text, text, "{name}");
+        assert!(foot.reference.size.is_some(), "{name}'s marks are small");
+        let end = sheet.endnotes();
+        assert_eq!(end.place, NotePlace::Document, "{name}");
+        assert_eq!(end.text, text, "{name}");
+        assert_eq!(end.title, "Notes");
+        // A note names its series, or takes the footnotes.
+        let endnotes = Props::from([(keys::SERIES.to_string(), Value::Ref(end.id.unwrap()))]);
+        assert_eq!(sheet.series_of(&endnotes), end);
+        assert_eq!(sheet.series_of(&Props::new()), foot);
+        // The parts and their styles write back as a file as they read.
+        assert_eq!(
+            SheetSpec::of(&document).unwrap().notes,
+            spec.notes,
+            "{name}"
+        );
+    }
+    // Numbers, letters, Roman numerals, or symbols doubled past six.
+    let symbols = NoteNumbering::of("*").unwrap();
+    let marks: Vec<String> = [1, 2, 6, 7, 13].map(|n| symbols.number(n)).into();
+    assert_eq!(marks, ["*", "†", "#", "**", "***"]);
+    assert_eq!(
+        NoteNumbering::of("i"),
+        Some(NoteNumbering::Numbers(Numbering::LowerRoman))
+    );
+    assert_eq!(NoteNumbering::of("bullet"), None);
+    // Neutral's version 3, from before notes: the program's series.
+    let older = SheetSpec::parse(
+        &testkit::specs("styles/versions")
+            .expect("spec/styles/versions")
+            .into_iter()
+            .find(|(name, _)| name == "neutral-3")
+            .expect("neutral-3.ron")
+            .1,
+    )
+    .expect("a stylesheet");
+    let document = story::new_document(&older);
+    let program = StyleSheet::from_spec(&neutral());
+    let sheet = StyleSheet::of(&document, &program);
+    assert!(sheet.notes.is_empty());
+    assert_eq!(sheet.footnotes().id, None);
+    assert_eq!(sheet.footnotes().text, None);
+    assert_eq!(sheet.footnotes().reference, program.footnotes().reference);
+    assert_eq!(sheet.endnotes().numbering, program.endnotes().numbering);
+}
+
+/// A sheet's note series must number its notes in a numbering there is,
+/// and name styles the sheet has.
+#[test]
+fn a_bad_note_series_is_refused() {
+    let good = neutral();
+    for (what, change) in [
+        (
+            "numbering",
+            (|s: &mut SheetSpec| s.notes[0].numbering = "bullet".into()) as fn(&mut SheetSpec),
+        ),
+        ("reference", |s| {
+            s.notes[0].reference = Some("Nothing".into())
+        }),
+        ("text", |s| s.notes[1].text = Some("Strong".into())),
+        ("most", |s| s.notes[0].most = Some(1001)),
+        ("name", |s| s.notes[1].name = s.notes[0].name.clone()),
+    ] {
+        let mut spec = good.clone();
+        change(&mut spec);
+        assert!(
+            matches!(SheetSpec::parse(&spec.write()), Err(SheetError::Invalid(_))),
+            "{what}"
+        );
+    }
+}
+
 /// Every earlier version of the stylesheets that come with xWorks is kept,
 /// frozen, in `spec/styles/versions/` as NAME-VERSION.ron (review
 /// sjj5ak5a), so a document that copied one takes a newer three-way: each

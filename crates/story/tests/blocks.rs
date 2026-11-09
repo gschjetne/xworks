@@ -261,7 +261,15 @@ fn a_header_row_looks_as_its_style_says() {
     let document = story::build(&older, &every_kind());
     let sheet = StyleSheet::of(&document, &StyleSheet::from_spec(&neutral()));
     assert!(sheet.table_header().is_none());
-    assert_eq!(style(&document, 9), None);
+    let flow = story::flow(&document, &sheet, WIDTH).entries;
+    assert_eq!(
+        document
+            .paragraph(flow[9].id)
+            .unwrap()
+            .props
+            .get(keys::STYLE),
+        None
+    );
     assert_eq!(weight(&document, &sheet, 9), 400);
 }
 

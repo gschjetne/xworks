@@ -562,10 +562,20 @@ fn an_update_takes_only_what_the_newer_version_changed() {
         !shown.iter().any(|r| r.contains("can't be found")),
         "{shown:?}"
     );
+    // And what later versions add: notes (M3's W4).
+    assert!(
+        shown
+            .iter()
+            .any(|r| r.contains("Note Text: a new paragraph style")),
+        "{shown:?}"
+    );
     key(&mut editor, Key::Enter, false, false);
     let sheet = editor.sheet();
-    // Book as it is now, version 3 since its page styles (M3's W2).
-    assert_eq!(sheet.origin, Some(("Book".to_string(), 3)));
+    assert_eq!(
+        sheet.origin,
+        Some(("Book".to_string(), version(&res, "Book")))
+    );
+    assert_eq!(sheet.footnotes().text, Some(style(&editor, "Note Text")));
     assert!(sheet.table_header().is_some_and(|s| s.italic));
     assert_eq!(sheet.blocks.quote_space, 7 * POINT + POINT / 5);
     assert_eq!(sheet.default_style().size, 12 * POINT, "its own change");

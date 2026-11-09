@@ -12,6 +12,8 @@
 //!   styles resolved along their chains, with the named parts they refer
 //!   to, the defaults, the page, its lists and how its blocks look
 //!   ([`Blocks`]); and [`styles::find`], where a value comes from.
+//!   Its note series ([`NoteSeries`], M3's W4), Footnotes and Endnotes,
+//!   are named parts too, which notes name by their [`keys::SERIES`].
 //!   [`merge`] brings another document's styles in, matched by role and
 //!   name, as replacing a sheet does, and [`merge_used`] those its
 //!   pasted text uses, as pasting does; [`update`] takes a newer
@@ -143,11 +145,11 @@ mod update;
 
 pub use flow::{Ancestor, Cell, DEEPEST, Entry, Flow, Place, Rule, flow};
 pub use merge::{Change, changes, merge, merge_used};
-pub use sheet::{SheetError, SheetSpec};
+pub use sheet::{NotePlace, NotesSpec, Restart, SheetError, SheetSpec};
 pub use styles::{
     Blocks, CharValues, CharacterStyle, DocumentTabs, Level, LevelOwn, ListLevel, ListStyle,
-    Numbering, PageBreak, PageStyle, ParagraphStyle, Part, Rgb, Side, Source, StyleSheet,
-    right_hand,
+    NoteNumbering, NoteSeries, Numbering, PageBreak, PageStyle, ParagraphStyle, Part, Rgb, Side,
+    Source, StyleSheet, right_hand,
 };
 pub use update::{Update, update};
 
@@ -407,6 +409,38 @@ pub mod keys {
     /// checked or not, as GitHub's task lists' `- [ ]` and `- [x]`. Unset,
     /// it's an item as any other.
     pub const TASK: &str = "task";
+
+    /// A run of one [`super::OBJECT`] character that's a note's mark,
+    /// naming the note (a reference): structure, which only inserting the
+    /// note sets (`doc::NOTE`).
+    pub const NOTE: &str = doc::NOTE;
+    /// The note series a note is in (a reference to a series); the
+    /// sheet's Footnotes where it names none.
+    pub const SERIES: &str = "series";
+    /// The label a Markdown file's footnote was written with (text), as
+    /// `[^label]`, which the file keeps.
+    pub const LABEL: &str = "label";
+    /// How a note series numbers its notes (text): "1", "a", "A", "i",
+    /// "I", or "*" for symbols.
+    pub const NUMBERING: &str = "numbering";
+    /// When a note series' count starts again (text): "document",
+    /// "section" or "page".
+    pub const RESTART: &str = "restart";
+    /// Where a note series' notes go (text): "page", "section" or
+    /// "document".
+    pub const NOTE_PLACE: &str = "place";
+    /// The character style of a note series' marks' numbers (a reference).
+    pub const REFERENCE_STYLE: &str = "reference-style";
+    /// The paragraph style of a note series' notes' text (a reference).
+    pub const TEXT_STYLE: &str = "text-style";
+    /// How long the rule above a page's notes is (a number); none if 0.
+    pub const SEPARATOR: &str = "separator";
+    /// The most of a page's body a note series' notes may take, in
+    /// thousandths (a number).
+    pub const MOST: &str = "most";
+    /// The heading over a note series' notes gathered after a section or
+    /// the document (text).
+    pub const TITLE: &str = "title";
 }
 
 /// The most a paragraph's space above or below, or an indent, may be: ten

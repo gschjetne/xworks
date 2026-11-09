@@ -17,9 +17,10 @@
     // Version 2 has Table Header, and gives every style and part a role,
     // so a document's own renamed still matches it (M2's stage 9's
     // follow-up, review sjj5ak5a). Version 3 has two-sided pages and
-    // chapters on the next page (M3's W2). Versions 1 and 2 are kept in
-    // versions/.
-    version: 3,
+    // chapters on the next page (M3's W2). Version 4 has notes: Footnotes
+    // and Endnotes, set in Note Text and marked in Note Reference (M3's
+    // W4). Versions 1 to 3 are kept in versions/.
+    version: 4,
     faces: [
         (name: "Text", role: "text", family: "Alegreya"),
         (name: "Heading", role: "heading", family: "Alegreya SC"),
@@ -112,6 +113,8 @@
         // A table's header row: its column heads in Alegreya's small
         // capitals, as its headings are, rather than bold.
         (name: "Table Header", role: "table-header", based_on: "Body", face: "Heading"),
+        // A note's text, smaller than the body's (M3's W4).
+        (name: "Note Text", role: "note-text", based_on: "Body", size: Pt(10), space_after: Pt(4)),
         // What every heading shares: small capitals, kept with what
         // follows.
         (name: "Heading", role: "heading", face: "Heading", keep_with_next: true, line_height: 1150),
@@ -122,6 +125,14 @@
         (name: "Code", role: "code", face: "Code", size: Pt(10), ligatures: (standard: false, contextual: false)),
         (name: "Link", role: "link", colour: "Link", underline: true),
         (name: "Strikethrough", role: "strikethrough", strikethrough: true),
+        // A note's mark's number, small and raised (M3's W4).
+        (name: "Note Reference", role: "note-reference", size: Pt(8)),
+    ],
+    // The note series (M3's W4). A literary text's few footnotes take symbols,
+    // * † ‡, afresh on each page, as the Chicago Manual of Style has them.
+    notes: [
+        (name: "Footnotes", role: "footnotes", numbering: "*", restart: Page, place: Page, separator: Mm(30), most: 660, reference: "Note Reference", text: "Note Text"),
+        (name: "Endnotes", role: "endnotes", numbering: "1", restart: Document, place: Document, title: "Notes", reference: "Note Reference", text: "Note Text"),
     ],
     document: (
         tab_interval: Mm(12.5),

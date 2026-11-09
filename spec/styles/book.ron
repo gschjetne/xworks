@@ -22,9 +22,10 @@
     // Header, and gives every style and part a role, so a document's own
     // renamed still matches it (M2's stage 9's follow-up, review
     // sjj5ak5a). Version 3 has a book's page styles, chained, a Title,
-    // and chapters on right-hand pages (M3's W2). Versions 1 and 2 are
-    // kept in versions/.
-    version: 3,
+    // and chapters on right-hand pages (M3's W2). Version 4 has notes:
+    // Footnotes and Endnotes, set in Note Text and marked in Note
+    // Reference (M3's W4). Versions 1 to 3 are kept in versions/.
+    version: 4,
     faces: [
         (name: "Text", role: "text", family: "EB Garamond"),
         (name: "Heading", role: "heading", family: "EB Garamond"),
@@ -131,6 +132,8 @@
         // A book's title, on its title page: large, centred, in the text's
         // own face, as the headings are.
         (name: "Title", role: "title", based_on: "Heading", size: Pt(26), align: Center, space_after: Pt(18)),
+        // A note's text, smaller than the body's (M3's W4).
+        (name: "Note Text", role: "note-text", based_on: "Body", size: Pt(9.5), line_height: 1200),
         // What every heading shares: the text's own face, regular, kept
         // with what follows.
         (name: "Heading", role: "heading", face: "Heading", keep_with_next: true, line_height: 1150),
@@ -141,6 +144,14 @@
         (name: "Code", role: "code", face: "Code", size: Pt(9.5), ligatures: (standard: false, contextual: false)),
         (name: "Link", role: "link", colour: "Link"),
         (name: "Strikethrough", role: "strikethrough", strikethrough: true),
+        // A note's mark's number, small and raised (M3's W4).
+        (name: "Note Reference", role: "note-reference", size: Pt(7.5)),
+    ],
+    // The note series (M3's W4). A book numbers its notes afresh in each
+    // chapter, under a short rule.
+    notes: [
+        (name: "Footnotes", role: "footnotes", numbering: "1", restart: Section, place: Page, separator: Mm(20), most: 660, reference: "Note Reference", text: "Note Text"),
+        (name: "Endnotes", role: "endnotes", numbering: "1", restart: Section, place: Document, title: "Notes", reference: "Note Reference", text: "Note Text"),
     ],
     // Quotes indented, without a bar, as a book sets extracts.
     document: (

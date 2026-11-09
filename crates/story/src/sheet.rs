@@ -61,8 +61,110 @@ pub struct SheetSpec {
     /// "strong", "code", "link" and "strikethrough".
     #[serde(default)]
     pub character: Vec<StyleSpec>,
+    /// Its series of notes, by name: Footnotes and Endnotes (M3's W4);
+    /// none in sheets from before notes, which take the program's.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<NotesSpec>,
     /// What the whole document shares.
     pub document: DocumentSpec,
+}
+
+/// A series of notes, by a name notes refer to it by: how they're
+/// numbered, where they go and how they look (project owner, 2026-10-31,
+/// review 65vs1375).
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct NotesSpec {
+    /// Its name: "Footnotes", "Endnotes".
+    pub name: String,
+    /// What it's for: "footnotes" or "endnotes", by which notes that name
+    /// no series, and another sheet's series, match it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<String>,
+    /// How its notes are numbered: "1", "a", "A", "i", "I", or "*" for
+    /// the symbols * † ‡ § ‖ #, then doubled.
+    pub numbering: String,
+    /// When the count starts again.
+    pub restart: Restart,
+    /// Where its notes go.
+    pub place: NotePlace,
+    /// The character style of its marks' numbers, by name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reference: Option<String>,
+    /// The paragraph style of its notes' text, by name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    /// How long the rule above a page's notes is; none if left out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub separator: Option<Length>,
+    /// The most of a page's body its notes may take, in thousandths; all
+    /// of it but a line if left out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub most: Option<u32>,
+    /// The heading over its notes where they're gathered after a section
+    /// or the document: "Notes".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+}
+
+/// When a series' count of notes starts again.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Deserialize, Serialize)]
+pub enum Restart {
+    /// Never: notes are numbered through the document.
+    #[default]
+    Document,
+    /// At each section, a heading of level 1 and what follows it.
+    Section,
+    /// On each page, where the notes' marks fall.
+    Page,
+}
+
+impl Restart {
+    /// Its name as a note series holds it: "document", "section", "page".
+    pub fn name(self) -> &'static str {
+        match self {
+            Restart::Document => "document",
+            Restart::Section => "section",
+            Restart::Page => "page",
+        }
+    }
+
+    /// The restart [`Restart::name`] names.
+    pub fn of(name: &str) -> Option<Restart> {
+        [Restart::Document, Restart::Section, Restart::Page]
+            .into_iter()
+            .find(|r| r.name() == name)
+    }
+}
+
+/// Where a series' notes go.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Deserialize, Serialize)]
+pub enum NotePlace {
+    /// At the foot of the page their marks fall on: footnotes.
+    #[default]
+    Page,
+    /// After the section their marks are in.
+    Section,
+    /// After the document: endnotes.
+    Document,
+}
+
+impl NotePlace {
+    /// Its name as a note series holds it: "page", "section", "document".
+    pub fn name(self) -> &'static str {
+        match self {
+            NotePlace::Page => "page",
+            NotePlace::Section => "section",
+            NotePlace::Document => "document",
+        }
+    }
+
+    /// The place [`NotePlace::name`] names.
+    pub fn of(name: &str) -> Option<NotePlace> {
+        [NotePlace::Page, NotePlace::Section, NotePlace::Document]
+            .into_iter()
+            .find(|p| p.name() == name)
+    }
 }
 
 /// A face: a font family, by a name styles refer to it by.
@@ -832,6 +934,41 @@ impl SheetSpec {
                 }
             }
         }
+        // Note series: each its numbering, and the styles it names there.
+        names(
+            "note series",
+            self.notes.iter().map(|n| (&*n.name, n.role.as_deref())),
+        )?;
+        for series in &self.notes {
+            if crate::NoteNumbering::of(&series.numbering).is_none() {
+                return invalid(format!(
+                    "{:?} must number its notes \"1\", \"a\", \"A\", \"i\", \"I\" or \"*\"",
+                    series.name
+                ));
+            }
+            for (name, styles, what) in [
+                (&series.reference, &self.character, "character style"),
+                (&series.text, &self.paragraph, "paragraph style"),
+            ] {
+                if let Some(name) = name
+                    && !styles.iter().any(|s| s.name == *name)
+                {
+                    return invalid(format!(
+                        "{:?} names {name:?}, which isn't a {what}",
+                        series.name
+                    ));
+                }
+            }
+            if let Some(separator) = series.separator {
+                check_length("a separator", separator, 0..=2000 * MILLIMETRE)?;
+            }
+            if series.most.is_some_and(|m| m > 1000) {
+                return invalid("the most of a page notes may take is at most 1000 thousandths");
+            }
+            if let Some(title) = &series.title {
+                check_name("a note series' title", title)?;
+            }
+        }
         let d = &self.document;
         check_length("the tab interval", d.tab_interval, MILLIMETRE..=MOST_TAB)?;
         if let Some(t) = &d.tabs
@@ -1278,6 +1415,55 @@ impl SheetSpec {
                 },
             ));
         }
+        // Note series, after the styles they name.
+        for series in &self.notes {
+            let mut props = identity(&series.name, series.role.as_deref());
+            let mut put = |key: &str, value: Value| {
+                props.insert(key.to_string(), value);
+            };
+            put(keys::NUMBERING, Value::Text(series.numbering.clone()));
+            put(
+                keys::RESTART,
+                Value::Text(series.restart.name().to_string()),
+            );
+            put(
+                keys::NOTE_PLACE,
+                Value::Text(series.place.name().to_string()),
+            );
+            for (key, kind, name) in [
+                (
+                    keys::REFERENCE_STYLE,
+                    StyleKind::Character,
+                    &series.reference,
+                ),
+                (keys::TEXT_STYLE, StyleKind::Paragraph, &series.text),
+            ] {
+                if let Some(id) = name
+                    .as_deref()
+                    .and_then(|n| by_name.get(&(kind, n)).copied())
+                {
+                    put(key, Value::Ref(id));
+                }
+            }
+            if let Some(separator) = series.separator {
+                put(keys::SEPARATOR, Value::Int(separator.units()));
+            }
+            if let Some(most) = series.most {
+                put(keys::MOST, Value::Int(i64::from(most)));
+            }
+            if let Some(title) = &series.title {
+                put(keys::TITLE, Value::Text(title.clone()));
+            }
+            styles.push((
+                id(),
+                Style {
+                    sheet,
+                    kind: StyleKind::Notes,
+                    base: None,
+                    props,
+                },
+            ));
+        }
         // The sheet: its defaults, complete, so every chain ends in a value
         // and says it does; where it came from; and what the document
         // shares. A value the file leaves out of its defaults is off, none
@@ -1456,6 +1642,7 @@ impl SheetSpec {
             defaults: spec_values(document, &sheet.props),
             paragraph: Vec::new(),
             character: Vec::new(),
+            notes: Vec::new(),
             document: document_spec,
         };
         let mut seen: BTreeSet<(StyleKind, String)> = BTreeSet::new();
@@ -1547,7 +1734,40 @@ impl SheetSpec {
                         })
                         .collect(),
                 }),
-                StyleKind::Page | StyleKind::Notes => {}
+                StyleKind::Page => {}
+                StyleKind::Notes => {
+                    let style_name = |key: &str, kind: StyleKind| match props.get(key) {
+                        Some(Value::Ref(id))
+                            if document.style(*id).is_some_and(|s| s.kind == kind) =>
+                        {
+                            name_of(*id)
+                        }
+                        _ => None,
+                    };
+                    spec.notes.push(NotesSpec {
+                        name,
+                        role: role(props),
+                        numbering: text(props, keys::NUMBERING)
+                            .filter(|n| crate::NoteNumbering::of(n).is_some())
+                            .unwrap_or_else(|| "1".to_string()),
+                        restart: text(props, keys::RESTART)
+                            .and_then(|r| Restart::of(&r))
+                            .unwrap_or_default(),
+                        place: text(props, keys::NOTE_PLACE)
+                            .and_then(|p| NotePlace::of(&p))
+                            .unwrap_or_default(),
+                        reference: style_name(keys::REFERENCE_STYLE, StyleKind::Character),
+                        text: style_name(keys::TEXT_STYLE, StyleKind::Paragraph),
+                        separator: int(props, keys::SEPARATOR)
+                            .filter(|n| (0..=2000 * MILLIMETRE).contains(n))
+                            .map(length_of),
+                        most: int(props, keys::MOST)
+                            .and_then(|n| u32::try_from(n).ok())
+                            .filter(|&n| n <= 1000),
+                        title: text(props, keys::TITLE)
+                            .filter(|t| !t.is_empty() && t.chars().count() <= MOST_NAME),
+                    });
+                }
                 StyleKind::Paragraph | StyleKind::Character => {
                     let mut s = spec_values(document, props);
                     s.name = name;

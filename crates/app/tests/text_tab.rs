@@ -632,7 +632,7 @@ fn a_lists_definition_survives_a_stylesheet_update() {
     let path = res.documents.join("Steps.xw");
     drop(store::Store::create(&path, &document, "story").expect("written"));
     let editor = Editor::open(res.clone(), &path).expect("it opens");
-    let mut window = window_on(res, editor);
+    let mut window = window_on(res.clone(), editor);
     key(&mut window, Key::End);
     command(&mut window, "list-numbers");
     key(&mut window, Key::Enter);
@@ -653,7 +653,10 @@ fn a_lists_definition_survives_a_stylesheet_update() {
             .origin
             .as_ref()
             .map(|(n, v)| (n.as_str(), *v)),
-        Some(("Technical", 2))
+        res.stylesheets
+            .iter()
+            .find(|s| s.name == "Technical")
+            .map(|s| ("Technical", s.version))
     );
     assert_eq!(list_prop(&window, keys::LIST), Some(Value::Ref(headings)));
     assert_eq!(markers(&window), chosen);

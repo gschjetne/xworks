@@ -11,7 +11,9 @@
     // Version 2 has Table Header, and gives every style and part a role,
     // so a document's own renamed still matches it (M2's stage 9's
     // follow-up, review sjj5ak5a); version 1 is kept in versions/.
-    version: 2,
+    // Version 3 has notes: Footnotes and Endnotes, set in Note Text and marked
+    // in Note Reference (M3's W4); version 2 is kept in versions/.
+    version: 3,
     faces: [
         (name: "Text", role: "text", family: "Inter"),
         (name: "Heading", role: "heading", family: "Inter"),
@@ -81,6 +83,8 @@
         // A table's header row: bold, in the headings' darker ink, as its
         // headings are.
         (name: "Table Header", role: "table-header", based_on: "Body", bold: true, colour: "Heading"),
+        // A note's text, smaller than the body's (M3's W4).
+        (name: "Note Text", role: "note-text", based_on: "Body", size: Pt(8.5), space_after: Pt(4)),
         // What every heading shares: bold, tight, darker, kept with what
         // follows.
         (name: "Heading", role: "heading", face: "Heading", bold: true, colour: "Heading", line_height: 1200, keep_with_next: true),
@@ -91,6 +95,14 @@
         (name: "Code", role: "code", face: "Code", size: Pt(9.5), ligatures: (standard: false, contextual: false)),
         (name: "Link", role: "link", colour: "Link"),
         (name: "Strikethrough", role: "strikethrough", strikethrough: true),
+        // A note's mark's number, small and raised (M3's W4).
+        (name: "Note Reference", role: "note-reference", size: Pt(7)),
+    ],
+    // The note series (M3's W4). Notes in the text's face, small, numbered
+    // through the document.
+    notes: [
+        (name: "Footnotes", role: "footnotes", numbering: "1", restart: Document, place: Page, separator: Mm(40), most: 660, reference: "Note Reference", text: "Note Text"),
+        (name: "Endnotes", role: "endnotes", numbering: "i", restart: Document, place: Document, title: "Notes", reference: "Note Reference", text: "Note Text"),
     ],
     document: (
         tab_interval: Mm(12.5),

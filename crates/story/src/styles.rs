@@ -713,6 +713,160 @@ impl ListStyle {
     }
 }
 
+/// How a series numbers its notes: in figures, letters or Roman
+/// numerals, as lists number their items, or by symbols.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum NoteNumbering {
+    /// As a list's level writes its numbers: 1, a, A, i, I.
+    Numbers(Numbering),
+    /// Symbols, `*` `†` `‡` `§` `‖` `#`, then doubled, then tripled, as the
+    /// Chicago Manual of Style has them for works with few notes.
+    Symbols,
+}
+
+/// The symbols notes are marked with, in order, by [`NoteNumbering::Symbols`].
+const SYMBOLS: [char; 6] = ['*', '†', '‡', '§', '‖', '#'];
+
+impl NoteNumbering {
+    /// The numbering a series' `numbering` names: "1", "a", "A", "i", "I"
+    /// or "*".
+    pub fn of(code: &str) -> Option<NoteNumbering> {
+        match code {
+            "*" => Some(NoteNumbering::Symbols),
+            "bullet" => None,
+            code => Numbering::of(code).map(NoteNumbering::Numbers),
+        }
+    }
+
+    /// Its name as a series holds it.
+    pub fn code(self) -> &'static str {
+        match self {
+            NoteNumbering::Numbers(n) => n.code(),
+            NoteNumbering::Symbols => "*",
+        }
+    }
+
+    /// Note `n`, from 1, numbered so: symbols go round again doubled, then
+    /// tripled, and so on; past a hundred notes, in figures.
+    pub fn number(self, n: i64) -> String {
+        match self {
+            NoteNumbering::Numbers(numbering) => numbering.number(n),
+            NoteNumbering::Symbols if (1..=100).contains(&n) => {
+                let k = (n - 1) as usize;
+                let symbol = SYMBOLS[k % SYMBOLS.len()];
+                std::iter::repeat_n(symbol, k / SYMBOLS.len() + 1).collect()
+            }
+            NoteNumbering::Symbols => n.to_string(),
+        }
+    }
+}
+
+/// A series of notes resolved: Footnotes or Endnotes, how its notes are
+/// numbered and placed, and the styles they're set in.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NoteSeries {
+    /// Its ID; none for the program's own.
+    pub id: Option<ObjectId>,
+    /// Its name.
+    pub name: String,
+    /// What it's for: "footnotes" or "endnotes".
+    pub role: Option<String>,
+    /// How its notes are numbered.
+    pub numbering: NoteNumbering,
+    /// When the count starts again.
+    pub restart: crate::sheet::Restart,
+    /// Where its notes go.
+    pub place: crate::sheet::NotePlace,
+    /// What its marks' numbers set, over the text they're in: its
+    /// reference style's values.
+    pub reference: CharValues,
+    /// The paragraph style of its notes' text, if the sheet has it.
+    pub text: Option<ObjectId>,
+    /// How long the rule above a page's notes is; none if 0.
+    pub separator: i64,
+    /// The most of a page's body its notes may take, in thousandths.
+    pub most: i64,
+    /// The heading over its notes gathered after a section or the
+    /// document.
+    pub title: String,
+}
+
+impl NoteSeries {
+    /// The program's own footnotes, where neither a document's sheet nor
+    /// the program's has any: numbered in figures through the document, at
+    /// the foot of the page.
+    fn plain(endnotes: bool) -> NoteSeries {
+        NoteSeries {
+            id: None,
+            name: if endnotes { "Endnotes" } else { "Footnotes" }.to_string(),
+            role: Some(if endnotes { "endnotes" } else { "footnotes" }.to_string()),
+            numbering: NoteNumbering::Numbers(if endnotes {
+                Numbering::LowerRoman
+            } else {
+                Numbering::Decimal
+            }),
+            restart: crate::sheet::Restart::Document,
+            place: if endnotes {
+                crate::sheet::NotePlace::Document
+            } else {
+                crate::sheet::NotePlace::Page
+            },
+            reference: CharValues::default(),
+            text: None,
+            separator: 0,
+            most: 1000,
+            title: "Notes".to_string(),
+        }
+    }
+}
+
+/// The series `id` resolved from its properties, `props`.
+fn note_series(
+    document: &Document,
+    id: ObjectId,
+    name: String,
+    role: Option<String>,
+    props: &Props,
+) -> NoteSeries {
+    let text = |key: &str| match props.get(key) {
+        Some(Value::Text(t)) => Some(t.clone()),
+        _ => None,
+    };
+    let int = |key: &str, range: std::ops::RangeInclusive<i64>| match props.get(key) {
+        Some(Value::Int(n)) if range.contains(n) => Some(*n),
+        _ => None,
+    };
+    let style = |key: &str, kind: StyleKind| match props.get(key) {
+        Some(Value::Ref(s)) if document.style(*s).is_some_and(|s| s.kind == kind) => Some(*s),
+        _ => None,
+    };
+    let endnotes = role.as_deref() == Some("endnotes");
+    let plain = NoteSeries::plain(endnotes);
+    NoteSeries {
+        id: Some(id),
+        numbering: text(keys::NUMBERING)
+            .and_then(|n| NoteNumbering::of(&n))
+            .unwrap_or(plain.numbering),
+        restart: text(keys::RESTART)
+            .and_then(|r| crate::sheet::Restart::of(&r))
+            .unwrap_or(plain.restart),
+        place: text(keys::NOTE_PLACE)
+            .and_then(|p| crate::sheet::NotePlace::of(&p))
+            .unwrap_or(plain.place),
+        reference: style(keys::REFERENCE_STYLE, StyleKind::Character)
+            .map(|s| CharValues::of_style(document, s))
+            .unwrap_or_default(),
+        text: style(keys::TEXT_STYLE, StyleKind::Paragraph),
+        separator: int(keys::SEPARATOR, 0..=2000 * MILLIMETRE).unwrap_or(0),
+        most: int(keys::MOST, 0..=1000).unwrap_or(plain.most),
+        title: text(keys::TITLE)
+            .filter(|t| !t.is_empty() && t.chars().count() <= 100)
+            .unwrap_or(plain.title),
+        name,
+        role,
+    }
+}
+
 /// A named part, for showing and choosing: a face, a colour or a layout
 /// of tab stops.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -922,6 +1076,8 @@ pub struct StyleSheet {
     pub character: Vec<CharacterStyle>,
     /// The list definitions, in the sheet's order.
     pub lists: Vec<ListStyle>,
+    /// The note series, in the sheet's order.
+    pub notes: Vec<NoteSeries>,
     /// The faces, colours and tab layouts, in the sheet's order.
     pub parts: Vec<Part>,
     /// The defaults, as a style of their own.
@@ -949,6 +1105,10 @@ pub struct StyleSheet {
     /// definition of their own.
     bullets: ListStyle,
     numbers: ListStyle,
+    /// The series notes that name none take, and those that name the
+    /// endnotes: the sheet's with those roles, or the program's.
+    footnotes: NoteSeries,
+    endnotes: NoteSeries,
 }
 
 fn name_and_role(props: &Props) -> (String, Option<String>) {
@@ -978,6 +1138,7 @@ impl StyleSheet {
         let mut paragraph = Vec::new();
         let mut character = Vec::new();
         let mut lists = Vec::new();
+        let mut notes = Vec::new();
         let mut parts = Vec::new();
         let mut pages = Vec::new();
         for &id in document.styles() {
@@ -997,7 +1158,7 @@ impl StyleSheet {
                     values: CharValues::of_style(document, id),
                 }),
                 StyleKind::List => lists.push(list_style(id, name, role, &style.props)),
-                StyleKind::Notes => {}
+                StyleKind::Notes => notes.push(note_series(document, id, name, role, &style.props)),
                 StyleKind::Page => pages.extend(page_style(document, id)),
                 StyleKind::Face | StyleKind::Colour | StyleKind::Tabs => {
                     let inner = match style.kind {
@@ -1073,6 +1234,28 @@ impl StyleSheet {
         };
         let bullets = list_of("bullets", false);
         let numbers = list_of("numbers", true);
+        // A sheet from before notes takes the program's series, but for
+        // their text's style, which is the program's sheet's.
+        let series_of = |role: &str, endnotes: bool| -> NoteSeries {
+            notes
+                .iter()
+                .find(|n| n.role.as_deref() == Some(role))
+                .cloned()
+                .or_else(|| {
+                    fallback.map(|f| NoteSeries {
+                        id: None,
+                        text: None,
+                        ..if endnotes {
+                            f.endnotes.clone()
+                        } else {
+                            f.footnotes.clone()
+                        }
+                    })
+                })
+                .unwrap_or_else(|| NoteSeries::plain(endnotes))
+        };
+        let footnotes = series_of("footnotes", false);
+        let endnotes = series_of("endnotes", true);
         // Each page style followed by the one it names, or by itself.
         let at = |id: ObjectId| pages.iter().position(|p: &PageStyle| p.id == Some(id));
         let nexts: Vec<usize> = pages
@@ -1155,6 +1338,7 @@ impl StyleSheet {
             paragraph,
             character,
             lists,
+            notes,
             parts,
             defaults,
             pages,
@@ -1167,6 +1351,33 @@ impl StyleSheet {
             marks,
             bullets,
             numbers,
+            footnotes,
+            endnotes,
+        }
+    }
+
+    /// The series of notes that name none, footnotes: the sheet's with the
+    /// role "footnotes", or the program's.
+    pub fn footnotes(&self) -> &NoteSeries {
+        &self.footnotes
+    }
+
+    /// The series of endnotes: the sheet's with the role "endnotes", or
+    /// the program's.
+    pub fn endnotes(&self) -> &NoteSeries {
+        &self.endnotes
+    }
+
+    /// The series a note with properties `props` is in: the one its
+    /// `series` names, if the sheet has it, or else the footnotes.
+    pub fn series_of(&self, props: &Props) -> &NoteSeries {
+        match props.get(keys::SERIES) {
+            Some(Value::Ref(id)) => self
+                .notes
+                .iter()
+                .find(|n| n.id == Some(*id))
+                .unwrap_or(&self.footnotes),
+            _ => &self.footnotes,
         }
     }
 
