@@ -1,14 +1,20 @@
 // M3's notes on pages (docs/ROADMAP.md, M3 stage W4): a short essay whose
 // footnotes go at the foot of the pages their marks fall on, one long
-// enough to go on at the next page's foot, and whose endnotes go after it
-// under the Endnotes series' title, as story::build reads it. shot draws
+// enough to go on at the next page's foot, one marked in its heading, set
+// larger as the heading is, and whose endnotes go after it under the
+// Endnotes series' title, as story::build reads it. shot draws
 // its pages (`notes-pages`).
 //
 // Noted(style, runs, notes): a paragraph whose U+FFFC characters, but a
 // picture's, are notes' marks, each taking the next note's blocks; a run
 // whose `series` is "endnotes" marks an endnote.
 [
-    Paragraph("Heading 1", [("Notes at the foot of the page", {})]),
+    Noted("Heading 1", [
+        ("Notes at the foot of the page", {}),
+        ("\u{fffc}", {}),
+    ], [
+        [Paragraph("Note Text", [("A mark in a heading is larger than one in the text, as each is a share of the size of the text it's in.", {})])],
+    ]),
     Noted("Body", [
         ("A footnote belongs to the page its mark falls on. The reader's eye drops from the mark to the foot of the page and comes back to the line it left, without turning a leaf, which is why books of scholarship have set them there since the printers of the sixteenth century put their glosses in the margins and then at the foot", {}),
         ("\u{fffc}", {}),
@@ -50,5 +56,5 @@
         [Paragraph("Note Text", [("In Neutral they take small Roman numerals, so that the two kinds are told apart.", {})])],
         [Paragraph("Note Text", [("In a draft, both kinds open as insets under their paragraphs instead.", {})])],
     ]),
-    Paragraph("Body", [("The marks in the text are small and raised, set in the series' Note Reference style, and a note's number hangs before its first line, as a numbered list's numbers do. A paragraph's marks are numbered where they're read, never stored, so a note put in early renumbers every note after it, and the paragraphs whose numbers changed are laid out again.", {})]),
+    Paragraph("Body", [("The marks in the text are small and raised, set in the series' Note Reference style at a share of the size of the text each is in, and a note's number hangs before its first line, as a numbered list's numbers do. A paragraph's marks are numbered where they're read, never stored, so a note put in early renumbers every note after it, and the paragraphs whose numbers changed are laid out again.", {})]),
 ]

@@ -538,7 +538,7 @@ fn notes_go_where_their_series_put_them_and_are_tagged_notes() {
     let notes: Vec<usize> = (0..structure.blocks.len())
         .filter(|&b| structure.blocks[b] == Role::Note)
         .collect();
-    assert_eq!(notes.len(), 5, "three footnotes and two endnotes");
+    assert_eq!(notes.len(), 6, "four footnotes and two endnotes");
     for &note in &notes {
         // A paragraph is inside it.
         let inside = (note + 1..structure.blocks.len())
