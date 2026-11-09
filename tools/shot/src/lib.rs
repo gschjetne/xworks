@@ -400,6 +400,20 @@ pub fn scenes() -> &'static [Scene] {
             pages: None,
         },
         Scene {
+            name: "notes-draft",
+            description: "notes in the draft view with Show All Notes on (M3's W4): each an inset under the paragraph whose mark names it, its number hanging before it, the marks small and raised, an endnote in Roman numerals",
+            ppi: 96.0,
+            page: chrome::notes_draft,
+            pages: None,
+        },
+        Scene {
+            name: "notes-editing",
+            description: "a note being edited in the draft view: the caret in it, the only note open, under its paragraph",
+            ppi: 96.0,
+            page: chrome::notes_editing,
+            pages: None,
+        },
+        Scene {
             name: "typeset",
             description: "text set well: one text ragged and justified, hyphenated and justified paragraphs in six languages, Japanese and Hebrew justified, and tab stops, at 144 pixels per inch",
             ppi: 144.0,

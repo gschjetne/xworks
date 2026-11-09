@@ -1,0 +1,52 @@
+// Notes in the draft view (M3's W4; review 65vs1375): a note opens as an
+// inset under its paragraph while the caret is in it, and closes when
+// Escape brings the caret back after its mark; Show All Notes opens them
+// all, and a note is gone into from its mark selected, edited, and left;
+// a mark selected and deleted takes its note, and Undo brings it back.
+(
+    size: (900, 700),
+    events: [
+        Command("view-draft"),
+        Type("A draft with a note"),
+        Key("Primary+Alt+F"),
+        Type("Open while the caret is in it."),
+        Key("Escape"),
+        Type(" and another"),
+        Key("Primary+Alt+F"),
+        Type("Closed after."),
+        Key("Escape"),
+        Type("."),
+        Command("show-notes"),
+        // The first mark, selected, and Enter: into its note.
+        Key("Home"),
+        Repeat("Right", 19),
+        Key("Shift+Right"),
+        Key("Enter"),
+        Key("End"),
+        Type(" Edited."),
+        Key("Escape"),
+        Command("show-notes"),
+        // The second mark selected and deleted, then undone.
+        Key("End"),
+        Key("Left"),
+        Key("Shift+Left"),
+        Key("Delete"),
+        Outline([
+            "Body: A draft with a note\u{fffc} and another.",
+            "  note",
+            "    Note Text: Open while the caret is in it. Edited.",
+        ]),
+        Key("Primary+Z"),
+    ],
+    expect: [("Body", "A draft with a note\u{fffc} and another\u{fffc}.")],
+    outline: Some([
+        "Body: A draft with a note\u{fffc} and another\u{fffc}.",
+        "  note",
+        "    Note Text: Open while the caret is in it. Edited.",
+        "  note",
+        "    Note Text: Closed after.",
+    ]),
+    on: ["view-draft"],
+    off: ["show-notes"],
+    status: Some("Draft   ·   Body   ·   11 pt   ·   7 words, 10 in notes"),
+)

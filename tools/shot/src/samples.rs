@@ -1,9 +1,9 @@
 //! The sample documents the scenes draw (`spec/documents/`), written as
 //! `.xw` files a person can open in xWorks, edit and try things on, as
 //! `shot --xw DIR` writes them: the walking skeleton, the blocks of a
-//! story, pictures in a story, the stylesheets' sample in each sheet
-//! that comes with xWorks, the one each `stylesheet-*` scene shows, and
-//! the short book `book-pages` shows in Book's page styles.
+//! story, pictures in a story, notes, the stylesheets' sample in each
+//! sheet that comes with xWorks, the one each `stylesheet-*` scene shows,
+//! and the short book `book-pages` shows in Book's page styles.
 
 use std::path::{Path, PathBuf};
 
@@ -63,6 +63,13 @@ pub fn write_samples(dir: &Path) -> anyhow::Result<(Vec<PathBuf>, Vec<PathBuf>)>
         "Pictures in a story".to_string(),
         story::build(&neutral(), &blocks),
         pictures.iter().map(|(_, file)| file.clone()).collect(),
+    ));
+    let blocks: Vec<story::BlockSpec> =
+        ron::from_str(&spec("documents", "m3-notes")).context("spec/documents/m3-notes.ron")?;
+    documents.push((
+        "On notes".to_string(),
+        story::build(&neutral(), &blocks),
+        Vec::new(),
     ));
     let blocks: Vec<story::BlockSpec> = ron::from_str(&spec("documents", "m2-stylesheets"))
         .context("spec/documents/m2-stylesheets.ron")?;

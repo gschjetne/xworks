@@ -1,0 +1,84 @@
+// Notes on pages (M3's W4; review 65vs1375): a footnote and an endnote
+// inserted, each typed in with the caret in it and left with Escape; a
+// third deleted with its mark by Backspace, as one step; a note edited
+// again by going into it from its mark; a paragraph with its notes copied
+// and pasted, its notes coming along, numbered afresh; and Undo taking the
+// paste back whole. Until W4's second part pours footnotes at the foot of
+// their pages, every note shows under its paragraph.
+(
+    size: (900, 700),
+    events: [
+        Type("Footnotes go at the foot of the page"),
+        Key("Primary+Alt+F"),
+        Type("From W4's second part."),
+        Key("Escape"),
+        Type(", endnotes at the end"),
+        Key("Primary+Alt+D"),
+        Type("After everything."),
+        Key("Escape"),
+        Type("."),
+        Key("Enter"),
+        Type("A mark to delete"),
+        Key("Primary+Alt+F"),
+        Type("Deleted with its mark."),
+        Key("Escape"),
+        Key("Backspace"),
+        Type(", gone."),
+        Outline([
+            "Body: Footnotes go at the foot of the page\u{fffc}, endnotes at the end\u{fffc}.",
+            "  note",
+            "    Note Text: From W4's second part.",
+            "  note series #34",
+            "    Note Text: After everything.",
+            "Body: A mark to delete, gone.",
+        ]),
+        // Into the first note again, from its mark selected, and out.
+        Key("Primary+Home"),
+        Key("End"),
+        Repeat("Left", 23),
+        Key("Shift+Left"),
+        Key("Enter"),
+        Key("End"),
+        Type(" Or so."),
+        Key("Escape"),
+        // The first paragraph, copied with its notes, and pasted after the
+        // last.
+        Key("Primary+Home"),
+        Key("Shift+Down"),
+        Key("Shift+Home"),
+        Key("Shift+Left"),
+        Command("copy"),
+        Key("Primary+End"),
+        Key("Enter"),
+        Command("paste"),
+        Outline([
+            "Body: Footnotes go at the foot of the page\u{fffc}, endnotes at the end\u{fffc}.",
+            "  note",
+            "    Note Text: From W4's second part. Or so.",
+            "  note series #34",
+            "    Note Text: After everything.",
+            "Body: A mark to delete, gone.",
+            "Body: Footnotes go at the foot of the page\u{fffc}, endnotes at the end\u{fffc}.",
+            "  note",
+            "    Note Text: From W4's second part. Or so.",
+            "  note series #34",
+            "    Note Text: After everything.",
+        ]),
+        Key("Primary+Z"),
+    ],
+    expect: [
+        ("Body", "Footnotes go at the foot of the page\u{fffc}, endnotes at the end\u{fffc}."),
+        ("Body", "A mark to delete, gone."),
+        ("Body", ""),
+    ],
+    outline: Some([
+        "Body: Footnotes go at the foot of the page\u{fffc}, endnotes at the end\u{fffc}.",
+        "  note",
+        "    Note Text: From W4's second part. Or so.",
+        "  note series #34",
+        "    Note Text: After everything.",
+        "Body: A mark to delete, gone.",
+        "Body: ",
+    ]),
+    status: Some("Page 1 of 1   ·   Body   ·   11 pt   ·   17 words, 9 in notes"),
+)

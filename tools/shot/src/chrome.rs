@@ -556,3 +556,58 @@ pub(crate) fn style_scrolled() -> Page {
     window.update(Event::Scroll(10_000.0));
     window.view()
 }
+
+/// A window at 1280 by 800 on the notes sample
+/// (`spec/documents/m3-notes.ron`), in Neutral, as a draft, its caret at
+/// `caret`: a paragraph found by the start of its text, and an offset in
+/// it, at its end if none.
+fn notes(caret: (&str, Option<u32>)) -> Window {
+    let root = testkit::workspace_root();
+    let res = Arc::new(app::Resources::load(&root, folder(), false).expect("resources"));
+    let blocks: Vec<story::BlockSpec> =
+        ron::from_str(&crate::pages::spec("documents", "m3-notes")).expect("a document");
+    let document = story::build(&crate::pages::neutral(), &blocks);
+    let (id, text) = document
+        .subtree(document.root())
+        .into_iter()
+        .find_map(|id| {
+            let p = document.paragraph(id)?;
+            p.text.starts_with(caret.0).then(|| (id, p.text.clone()))
+        })
+        .expect("the caret's paragraph");
+    let offset = caret.1.unwrap_or(text.chars().count() as u32);
+    let start = app::session::Start {
+        document: document.to_snapshot(),
+        undo: Vec::new(),
+        redo: Vec::new(),
+        anchor: (id.0, offset, offset > 0),
+        focus: (id.0, offset, offset > 0),
+        scroll: 0,
+        goal: None,
+        typing: false,
+        pending: doc::Props::new(),
+        chrome: Some(app::session::Chrome {
+            draft: true,
+            ..app::session::Chrome::default()
+        }),
+    };
+    Window::resume(res, &start, SIZE).expect("it opens")
+}
+
+/// The notes sample as a draft with Show All Notes on (M3's W4): each note
+/// open as an inset under the paragraph whose mark names it, a bar at its
+/// edge, its number hanging before its first line, the marks small and
+/// raised in the text.
+pub(crate) fn notes_draft() -> Page {
+    let mut window = notes(("Its number", Some(0)));
+    window.update(Event::Command("show-notes".to_string()));
+    window.view()
+}
+
+/// The notes sample as a draft with a note being edited: the caret in the
+/// second paragraph's first note, the only one open, after text typed.
+pub(crate) fn notes_editing() -> Page {
+    let mut window = notes(("A mark's width", None));
+    window.update(Event::Text(" Typed now.".to_string()));
+    window.view()
+}
