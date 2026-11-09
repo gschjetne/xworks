@@ -1101,8 +1101,16 @@ owner's review; ★ marks those that need the owner's decision.
 - **Pasting** brings nothing a matched style's own values name: Book's
   Heading 1 pasted into a Neutral document brought Book's Chapter opening
   along, which nothing there used.
-- **Measured** (under WSL, render-cpu, the median, before and after, the
-  machine busy with other builds between): see the stage's report.
+- **Measured** (budgets, under WSL, render-cpu, the median, before and
+  after run in turn twice under the same load, other builds running): a
+  keystroke in the 500-page report takes 2.7 and 2.8 ms rather than 2.8
+  and 2.6, its update 1.8 and 1.9 ms rather than 1.7 and 1.6, the whole
+  document poured again as before; opening it 95.3 and 98.2 ms rather
+  than 99.4 and 95.4; a 500-page Markdown file opens in 100.5 and 101.8
+  ms rather than 101.7 and 102.6, and a keystroke in it takes 6.3 and 6.1
+  ms rather than 6.2 and 6.0. Pouring makes nothing for a block that
+  lands on its own width, as every block of a document of one page width
+  does.
 
 **What M2's stage 9 built** (a document's own styles). The choices below
 are the stage's own, open to the owner's review unless marked settled.
