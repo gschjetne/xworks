@@ -12,8 +12,12 @@
 //!   strong, code, links and lines through text are marks, and GitHub's
 //!   autolinks, bare web and e-mail addresses, are links ([`autolinks`]);
 //!   images are pictures in the text, linked by their paths
-//!   (`story::keys::PICTURE_SRC`). What a story doesn't hold, such as
-//!   HTML, link reference definitions, footnotes and the `[!NOTE]` of
+//!   (`story::keys::PICTURE_SRC`). A footnote's reference with its
+//!   definition is a note (M3's W4): its mark where the reference is, the
+//!   definition's blocks the note's, in Note Text, and its label kept
+//!   (`story::keys::LABEL`). What a story doesn't hold, such as HTML, link
+//!   reference definitions, a footnote referred to again, a definition
+//!   nothing refers to or that repeats a label, and the `[!NOTE]` of
 //!   GitHub's alerts, which are quotes, is kept as it was written
 //!   (`story::keys::SOURCE`). YAML or TOML front matter is kept as it was,
 //!   outside the story, and its `lang` is the paragraphs' language.
@@ -29,7 +33,9 @@
 //!   it escaped. Line endings, the byte order mark and the front matter
 //!   stay as they were, but for the front matter's `lang`, which all the
 //!   text put in another language changes, or adds, with front matter
-//!   where there's none.
+//!   where there's none. A note's definition is written where it was, or,
+//!   for a new note, after the others at the end, its label the smallest
+//!   number the file doesn't have; a note deleted takes its definition.
 //! - [`Unheld`]: what Markdown can't hold, such as a font or a paragraph's
 //!   spacing, which [`File::write`] refuses so the app can ask before the
 //!   document becomes an `.xw` file.
@@ -79,6 +85,13 @@
 //!   blocks is kept with the container, never looked for again for each
 //!   container inside it (`tests/outside.rs`,
 //!   `reading_takes_time_in_the_size_not_the_depth`).
+//! - **Footnotes are notes, written back as they were:** untouched, the
+//!   file is byte for byte; a note edited rewrites its definition in
+//!   place and not its mark's paragraph, and the reverse; a note deleted
+//!   removes its definition; and pulldown-cmark's own footnote cases are
+//!   read, written back untouched byte for byte and read back the same
+//!   (`tests/notes.rs`). An endnote, which Markdown can't hold, is
+//!   [`Unheld`] (`an_endnote_is_refused`).
 //!
 //! # What it doesn't promise
 //!
@@ -95,7 +108,7 @@ mod read;
 mod shape;
 mod write;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -107,8 +120,9 @@ pub use shape::{Form, Node, shape};
 pub use write::{Unheld, What};
 
 /// The extensions read, besides CommonMark: GitHub's tables,
-/// strikethrough, task lists and footnotes. Footnotes are read so they're
-/// kept as they were written rather than taken for links. GitHub's alerts
+/// strikethrough, task lists and footnotes. Footnotes are read as notes
+/// (M3's W4), those a story can't hold kept as they were written rather
+/// than taken for links. GitHub's alerts
 /// are read as the quotes they are, their `[!NOTE]` kept as written
 /// (review jy4a2tx5).
 pub(crate) const OPTIONS: pulldown_cmark::Options = pulldown_cmark::Options::ENABLE_TABLES
@@ -153,11 +167,31 @@ pub struct File {
     /// it wrote them its own way, by its ID.
     inline: HashMap<ObjectId, InlineHabits>,
     /// The paragraphs that keep its link reference definitions and
-    /// footnotes.
+    /// footnotes kept as written.
     definitions: Vec<ObjectId>,
+    /// The notes read from its footnotes, each where its definition was.
+    notes: HashMap<ObjectId, NoteSource>,
+    /// Every footnote label it has, folded, which a new note's isn't.
+    labels: HashSet<String>,
     /// What [`File::write`] last made of blocks written afresh, and the
     /// document it wrote, whose objects it was made from.
     cache: Option<write::Cache>,
+}
+
+/// Where a note read from a footnote's definition was (M3's W4): its
+/// definition's whole lines, blank lines after it left out, and what the
+/// containers around it put before it on its first line, such as a
+/// quote's `> `.
+#[derive(Clone, Debug)]
+pub(crate) struct NoteSource {
+    pub lines: Range<usize>,
+    pub prefix: String,
+}
+
+/// `s` case folded, nearly as CommonMark matches labels: lowercase, and
+/// `ß` and `ẞ` as `ss`.
+pub(crate) fn fold(s: &str) -> String {
+    s.to_lowercase().to_uppercase().to_lowercase()
 }
 
 impl File {
@@ -176,6 +210,8 @@ impl File {
             sources: HashMap::new(),
             inline: HashMap::new(),
             definitions: Vec::new(),
+            notes: HashMap::new(),
+            labels: HashSet::new(),
             cache: None,
         }
     }

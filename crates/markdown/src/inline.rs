@@ -3,9 +3,9 @@
 //! images, and its characters escaped where Markdown would read them as
 //! more than text.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
-use doc::{Props, Value};
+use doc::{ObjectId, Props, Value};
 use story::{OBJECT, keys};
 
 use crate::Reference;
@@ -18,7 +18,8 @@ pub(crate) struct Style<'a> {
     /// Strong emphasis: `*` or `_`, doubled.
     pub strong: char,
     /// Whether every punctuation mark that could mean something is
-    /// escaped, rather than those that would here.
+    /// escaped, rather than those that would here, and links are written
+    /// inline rather than by reference.
     pub careful: bool,
     /// Whether it's a table's cell: its pipes escaped, even in code.
     pub cell: bool,
@@ -34,6 +35,8 @@ pub(crate) struct Style<'a> {
     /// The addresses its paragraph wrote as links in angle brackets,
     /// which it writes so again rather than bare.
     pub angled: &'a [String],
+    /// The label each note's mark is written with, `[^label]`.
+    pub notes: &'a HashMap<ObjectId, String>,
 }
 
 /// A mark that delimits text.
@@ -66,6 +69,8 @@ enum AtomKind {
         alt: String,
         title: String,
     },
+    /// A note's mark: its label.
+    Mark(String),
     Break,
 }
 
@@ -100,13 +105,30 @@ fn text_of(props: &Props, key: &str) -> String {
     }
 }
 
-/// `chars[from..to]` as atoms.
-fn atoms(chars: &[(char, Props)], from: usize, to: usize) -> Vec<Atom> {
+/// `chars[from..to]` as atoms, notes' marks labelled as `notes` says.
+fn atoms(
+    chars: &[(char, Props)],
+    from: usize,
+    to: usize,
+    notes: &HashMap<ObjectId, String>,
+) -> Vec<Atom> {
     let mut out: Vec<Atom> = Vec::new();
     let mut i = from;
     while i < to {
         let (c, props) = &chars[i];
         let marks = marks_of(props);
+        if *c == OBJECT
+            && let Some(note) = doc::mark_of(props)
+        {
+            let label = notes.get(&note).cloned().unwrap_or_default();
+            out.push(Atom {
+                start: i,
+                what: AtomKind::Mark(label),
+                marks,
+            });
+            i += 1;
+            continue;
+        }
         if *c == OBJECT && props.contains_key(keys::PICTURE_SRC) {
             out.push(Atom {
                 start: i,
@@ -189,7 +211,7 @@ pub(crate) fn write(
     breaks: &BTreeSet<usize>,
     style: Style<'_>,
 ) -> Vec<Written> {
-    let atoms = atoms(chars, from, to);
+    let atoms = atoms(chars, from, to, style.notes);
     let guards = guards(&atoms);
     let mut w = Writer {
         chars,
@@ -236,6 +258,11 @@ pub(crate) fn write(
                     }
                     w.raw(part);
                 }
+            }
+            AtomKind::Mark(label) => {
+                w.raw("[^");
+                w.raw(label);
+                w.raw("]");
             }
             AtomKind::Picture { src, alt, title } => {
                 w.guard_bang();
@@ -337,11 +364,13 @@ impl Writer<'_> {
                     self.link_depth -= 1;
                     let (from, to, line, at) = self.links.pop().unwrap_or((0, 0, 0, 0));
                     // By reference, as its paragraph had it, if it still
-                    // goes where the reference does.
+                    // goes where the reference does; written carefully,
+                    // inline, which reads back whatever the label.
                     let reference = self
                         .style
                         .references
                         .iter()
+                        .filter(|_| !self.style.careful)
                         .find(|r| r.url == url && r.title == title);
                     if let Some(r) = reference {
                         // A label is matched as it's written, escapes
@@ -821,6 +850,7 @@ mod tests {
             spaced_breaks: false,
             references: &[],
             angled: &[],
+            notes: Box::leak(Box::default()),
         }
     }
 

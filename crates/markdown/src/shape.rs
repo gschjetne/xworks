@@ -45,10 +45,14 @@ pub enum Form {
     Row,
     /// A rule across the text: a thematic break.
     Rule,
+    /// A note, a footnote Markdown writes with its label, its blocks
+    /// after it, a level deeper; right after the paragraph its mark is in.
+    Note,
 }
 
 /// The keys of a run's properties Markdown holds.
-const HELD: [&str; 11] = [
+const HELD: [&str; 12] = [
+    keys::NOTE,
     keys::BOLD,
     keys::ITALIC,
     keys::STRIKETHROUGH,
@@ -77,8 +81,48 @@ enum Next {
 /// its blocks in reading order, without what Markdown can't hold or
 /// writes away, such as empty paragraphs between blocks, spaces at a
 /// paragraph's ends, and marks on spaces at the ends of what they mark.
+/// A paragraph's notes follow it, each with its blocks, and a mark is a
+/// mark, whatever its note's ID.
 pub fn shape(document: &Document, sheet: &StyleSheet) -> Vec<Node> {
-    shape_of(document, sheet, document.root())
+    let mut out = Vec::new();
+    for node in shape_of(document, sheet, document.root()) {
+        let depth = node.depth;
+        let notes: Vec<ObjectId> = match &node.form {
+            Form::Text { runs, .. } => runs
+                .iter()
+                .filter_map(|(_, props)| {
+                    props.iter().find_map(|(k, v)| match v {
+                        Value::Ref(note) if k == keys::NOTE => Some(*note),
+                        _ => None,
+                    })
+                })
+                .collect(),
+            _ => Vec::new(),
+        };
+        out.push(anonymous(node));
+        for note in notes {
+            out.extend(shape_of(document, sheet, note).into_iter().map(|n| Node {
+                depth: n.depth + depth + 1,
+                ..anonymous(n)
+            }));
+        }
+    }
+    out
+}
+
+/// `node` with its marks' notes left unnamed, as two stories' notes have
+/// IDs of their own: a mark is a mark.
+pub(crate) fn anonymous(mut node: Node) -> Node {
+    if let Form::Text { runs, .. } = &mut node.form {
+        for (_, props) in runs {
+            for (k, v) in props.iter_mut() {
+                if k == keys::NOTE {
+                    *v = Value::Bool(true);
+                }
+            }
+        }
+    }
+    node
 }
 
 /// The shape of block `id` of `document` and what's in it, its depth
@@ -126,8 +170,9 @@ pub(crate) fn shape_of(document: &Document, sheet: &StyleSheet, id: ObjectId) ->
                     Kind::Table => Form::Table,
                     Kind::Row => Form::Row,
                     Kind::Rule => Form::Rule,
-                    // A note is its mark's paragraph's, never a child.
-                    Kind::Note => continue,
+                    // A note is its mark's paragraph's, never a child: it's
+                    // shaped only when asked for itself.
+                    Kind::Note => Form::Note,
                 };
                 out.push(Node { depth, form });
                 if b.kind == Kind::Table {
@@ -156,7 +201,7 @@ pub(crate) fn shape_of(document: &Document, sheet: &StyleSheet, id: ObjectId) ->
                         stack.push(Next::Object(row, depth + 1, false));
                     }
                 } else if b.kind != Kind::Row {
-                    let holds_one = matches!(b.kind, Kind::Item | Kind::Quote);
+                    let holds_one = matches!(b.kind, Kind::Item | Kind::Quote | Kind::Note);
                     push_children(
                         document,
                         sheet,
@@ -320,13 +365,19 @@ pub(crate) fn canonical(p: &Paragraph) -> (String, Vec<Props>) {
         for _ in 0..run.len {
             let Some(c) = text.next() else { break };
             let mut props = held.clone();
-            if c == OBJECT && props.contains_key(keys::PICTURE) {
+            if c == OBJECT && props.contains_key(keys::NOTE) {
+                // A note's mark, written as its label: not code, and not
+                // a picture.
+                props.retain(|k, _| !k.starts_with("picture"));
+                props.remove(keys::CODE);
+                props.remove(keys::SOURCE);
+            } else if c == OBJECT && props.contains_key(keys::PICTURE) {
                 // A picture is its link, Markdown's way, and not code.
                 props.remove(keys::PICTURE);
                 props.remove(keys::CODE);
                 props.remove(keys::SOURCE);
             } else {
-                props.retain(|k, _| !k.starts_with("picture"));
+                props.retain(|k, _| !k.starts_with("picture") && k != keys::NOTE);
             }
             if !props.contains_key(keys::LINK) {
                 props.remove(keys::LINK_TITLE);

@@ -11,7 +11,8 @@ use pulldown_cmark::{Alignment, CodeBlockKind, Event, LinkType, Parser, Tag, Tag
 use story::{OBJECT, keys};
 
 use crate::{
-    File, Habits, InlineHabits, Items, OPTIONS, Read, Reference, Source, Syntax, TextLine,
+    File, Habits, InlineHabits, Items, NoteSource, OPTIONS, Read, Reference, Source, Syntax,
+    TextLine, fold,
 };
 
 /// What reading needs from outside the file.
@@ -85,6 +86,20 @@ pub fn read_unsized<'a>(
     language: Option<&str>,
     first: u64,
 ) -> Result<Unsized<'a>, ReadError> {
+    read_taken(bytes, sheet, language, first, &HashSet::new())
+}
+
+/// Reads as [`read_unsized`] does, but with the footnotes labelled as
+/// `taken`, folded, kept as written, as a note's repeated references are:
+/// for reading back what's written of a paragraph that repeats a note
+/// whose mark is elsewhere.
+pub(crate) fn read_taken<'a>(
+    bytes: &'a [u8],
+    sheet: &'a [(ObjectId, Object)],
+    language: Option<&str>,
+    first: u64,
+    taken: &HashSet<String>,
+) -> Result<Unsized<'a>, ReadError> {
     let (bom, body) = match bytes.strip_prefix(b"\xef\xbb\xbf") {
         Some(rest) => (true, rest),
         None => (false, bytes),
@@ -99,6 +114,7 @@ pub fn read_unsized<'a>(
     let start = front.as_ref().map_or(0, |r| r.end);
     let mut builder = Builder::new(text, sheet, language.clone(), start);
     builder.next = builder.next.max(first);
+    (builder.real, builder.labels) = footnotes(text, start, taken);
     for (event, range) in Parser::new_ext(&text[start..], OPTIONS).into_offset_iter() {
         builder.event(event, range.start + start..range.end + start);
     }
@@ -146,6 +162,8 @@ impl Unsized<'_> {
             inline,
             habits,
             definitions,
+            notes,
+            labels,
         } = builder.finish(sizes)?;
         // The line ending the file's first line has.
         let ending = match text.find(['\n', '\r']) {
@@ -165,10 +183,70 @@ impl Unsized<'_> {
             sources,
             inline,
             definitions,
+            notes,
+            labels,
             cache: None,
         };
         Ok(Read { document, file })
     }
+}
+
+/// Every footnote label `text` has, folded.
+pub(crate) fn footnote_labels(text: &str) -> HashSet<String> {
+    footnotes(text, 0, &HashSet::new()).1
+}
+
+/// The footnotes of `text`, from `start`, that are notes (M3's W4): each
+/// label, folded, whose first reference outside a definition and a
+/// picture's description is followed, or preceded, by a definition, the
+/// first of its label, not in another; with where that definition starts.
+/// Those `taken` are none. And every label the file has, folded, which a
+/// new note's label mustn't be.
+fn footnotes(
+    text: &str,
+    start: usize,
+    taken: &HashSet<String>,
+) -> (HashMap<String, usize>, HashSet<String>) {
+    let mut labels = HashSet::new();
+    if !text[start..].contains("[^") {
+        return (HashMap::new(), labels);
+    }
+    let mut referenced: HashSet<String> = HashSet::new();
+    let mut defined: HashMap<String, (usize, bool)> = HashMap::new();
+    let (mut in_definition, mut in_image) = (0usize, 0usize);
+    for (event, range) in Parser::new_ext(&text[start..], OPTIONS).into_offset_iter() {
+        match event {
+            Event::Start(Tag::FootnoteDefinition(label)) => {
+                let label = fold(&label);
+                labels.insert(label.clone());
+                defined
+                    .entry(label)
+                    .or_insert((range.start + start, in_definition > 0));
+                in_definition += 1;
+            }
+            Event::End(TagEnd::FootnoteDefinition) => {
+                in_definition = in_definition.saturating_sub(1);
+            }
+            Event::Start(Tag::Image { .. }) => in_image += 1,
+            Event::End(TagEnd::Image) => in_image = in_image.saturating_sub(1),
+            Event::FootnoteReference(label) => {
+                let label = fold(&label);
+                labels.insert(label.clone());
+                if in_definition == 0 && in_image == 0 {
+                    referenced.insert(label);
+                }
+            }
+            _ => {}
+        }
+    }
+    let real = defined
+        .into_iter()
+        .filter(|(label, (_, nested))| {
+            !nested && referenced.contains(label) && !taken.contains(label)
+        })
+        .map(|(label, (at, _))| (label, at))
+        .collect();
+    (real, labels)
 }
 
 /// The front matter at the start of `text`, if it has some: YAML between
@@ -345,6 +423,10 @@ struct Built {
     /// The paragraphs that keep link reference definitions and footnotes,
     /// in reading order.
     definitions: Vec<ObjectId>,
+    /// The notes read from footnotes, where their definitions were.
+    notes: HashMap<ObjectId, NoteSource>,
+    /// Every footnote label the file has, folded.
+    labels: HashSet<String>,
 }
 
 /// What a container being read is.
@@ -356,6 +438,8 @@ enum FrameKind {
     Quote,
     Table,
     Row,
+    /// A footnote's definition, read as a note's blocks.
+    Note,
 }
 
 /// A container being read.
@@ -530,6 +614,20 @@ struct Builder<'a> {
     /// What the plain text of the last paragraph read held, emptied, for
     /// the next to fill without making it again.
     spare: Plain,
+    /// The footnotes that are notes, by label, folded, with where each's
+    /// definition starts ([`footnotes`]); every label the file has; and
+    /// each note's ID, by label, made when its mark or definition comes.
+    real: HashMap<String, usize>,
+    labels: HashSet<String>,
+    note_ids: HashMap<String, ObjectId>,
+    /// The labels whose marks are placed, each note's mark's paragraph,
+    /// and where each note's definition was.
+    marked: HashSet<String>,
+    note_marks: Vec<(ObjectId, ObjectId)>,
+    note_sources: HashMap<ObjectId, NoteSource>,
+    /// The style of a note's text, and how many notes are open.
+    note_text: Option<ObjectId>,
+    in_note: usize,
 }
 
 impl<'a> Builder<'a> {
@@ -602,7 +700,30 @@ impl<'a> Builder<'a> {
             linked: HashSet::new(),
             definitions: Vec::new(),
             spare: Plain::default(),
+            real: HashMap::new(),
+            labels: HashSet::new(),
+            note_ids: HashMap::new(),
+            marked: HashSet::new(),
+            note_marks: Vec::new(),
+            note_sources: HashMap::new(),
+            note_text: style_by(
+                sheet,
+                "note-text",
+                keys::ROLE,
+                Value::Text("note-text".to_string()),
+            ),
+            in_note: 0,
         }
+    }
+
+    /// The note footnote `label`, folded, is, made when it's first asked.
+    fn note_id(&mut self, label: &str) -> ObjectId {
+        if let Some(&id) = self.note_ids.get(label) {
+            return id;
+        }
+        let id = self.id();
+        self.note_ids.insert(label.to_string(), id);
+        id
     }
 
     fn id(&mut self) -> ObjectId {
@@ -776,8 +897,13 @@ impl<'a> Builder<'a> {
             .flatten()
     }
 
+    /// Body text's style: in a note, the sheet's Note Text, if it has one.
     fn body_style(&self) -> Option<ObjectId> {
-        self.body
+        if self.in_note > 0 {
+            self.note_text.or(self.body)
+        } else {
+            self.body
+        }
     }
 
     fn code_style(&self) -> Option<ObjectId> {
@@ -1267,6 +1393,10 @@ impl<'a> Builder<'a> {
         if frame.kind == FrameKind::Quote {
             self.quotes -= 1;
         }
+        if frame.kind == FrameKind::Note {
+            self.pop_note(frame);
+            return;
+        }
         if matches!(frame.kind, FrameKind::Item | FrameKind::Quote) && frame.children.is_empty() {
             // An empty item or quote holds an empty paragraph, to type in.
             let id = self.id();
@@ -1298,6 +1428,7 @@ impl<'a> Builder<'a> {
             FrameKind::Quote => Kind::Quote,
             FrameKind::Table => Kind::Table,
             FrameKind::Row => Kind::Row,
+            FrameKind::Note => Kind::Note,
             FrameKind::Root => unreachable!("the story isn't ended"),
         };
         if frame.kind == FrameKind::List {
@@ -1346,6 +1477,67 @@ impl<'a> Builder<'a> {
         // A list's looseness is its items' business: an item holding a
         // paragraph apart makes its list loose.
         self.add(frame.id, object, lines, frame.first_of, frame.syntax);
+    }
+
+    /// Ends a footnote's definition read as a note: the note, its blocks,
+    /// an empty paragraph if it has none, to type in; held by no container
+    /// here, but by its mark's paragraph once the story's read
+    /// ([`Builder::finish`]); and where its definition was, which the
+    /// container it's in has read past.
+    fn pop_note(&mut self, mut frame: Frame) {
+        self.in_note = self.in_note.saturating_sub(1);
+        if frame.children.is_empty() {
+            let id = self.id();
+            let props = self.para_props(self.note_text.or(self.body));
+            self.objects.push((
+                id,
+                Object::Paragraph(Paragraph {
+                    parent: frame.id,
+                    text: String::new(),
+                    runs: Vec::new(),
+                    props,
+                }),
+            ));
+            self.sources.insert(
+                id,
+                Source {
+                    lines: frame.cursor..frame.cursor,
+                    parent: frame.id,
+                    prev: None,
+                    first_of: Items::default(),
+                    syntax: Syntax::Made,
+                },
+            );
+            frame.children.push(id);
+        }
+        let start = self.index.start(frame.range.start);
+        let lines = start..frame.last_end.max(self.index.end(frame.range.start));
+        let prefix = self.text[start..frame.range.start].to_string();
+        self.note_sources.insert(
+            frame.id,
+            NoteSource {
+                lines: lines.clone(),
+                prefix,
+            },
+        );
+        let label = match frame.props.get(keys::LABEL) {
+            Some(Value::Text(l)) => l.clone(),
+            _ => String::new(),
+        };
+        let mut props = Props::new();
+        props.insert(keys::LABEL.to_string(), Value::Text(label));
+        self.objects.push((
+            frame.id,
+            Object::Block(Block {
+                kind: Kind::Note,
+                parent: ObjectId(0),
+                children: frame.children,
+                props,
+            }),
+        ));
+        let around = self.top();
+        around.cursor = around.cursor.max(lines.end);
+        around.last_end = around.last_end.max(lines.end);
     }
 
     fn event(&mut self, event: Event<'_>, range: Range<usize>) {
@@ -1398,6 +1590,28 @@ impl<'a> Builder<'a> {
                 if let Some(p) = &mut self.para {
                     p.text.push_str(&html);
                 }
+            }
+            Event::FootnoteReference(label)
+                if self.in_note == 0
+                    && self.real.contains_key(&fold(&label))
+                    && !self.marked.contains(&fold(&label))
+                    && self.para.as_ref().is_some_and(|p| {
+                        p.images.is_empty()
+                            && matches!(
+                                p.kind,
+                                ParaKind::Paragraph | ParaKind::Heading | ParaKind::Cell
+                            )
+                    }) =>
+            {
+                // A note's mark, at its first reference (M3's W4).
+                self.inline_at(&range);
+                let label = fold(&label);
+                let note = self.note_id(&label);
+                self.marked.insert(label);
+                if let Some(p) = &self.para {
+                    self.note_marks.push((note, p.id));
+                }
+                self.push(&OBJECT.to_string(), one(keys::NOTE, Value::Ref(note)));
             }
             Event::FootnoteReference(_) | Event::InlineMath(_) | Event::DisplayMath(_) => {
                 self.inline_at(&range);
@@ -1547,6 +1761,26 @@ impl<'a> Builder<'a> {
                         .insert(keys::SOURCE.to_string(), Value::Text("html".into()));
                     p.syntax = Syntax::Raw;
                 }
+            }
+            Tag::FootnoteDefinition(label)
+                if self.real.get(&fold(&label)) == Some(&range.start) =>
+            {
+                // A note's blocks, where its mark is (M3's W4).
+                self.block_start(&range);
+                let note = self.note_id(&fold(&label));
+                let mut props = Props::new();
+                props.insert(keys::LABEL.to_string(), Value::Text(label.to_string()));
+                // Its text starts after its label's colon.
+                let after = self.text[range.start..]
+                    .find("]:")
+                    .map_or(range.start, |i| range.start + i + 2);
+                self.push_frame(FrameKind::Note, range, props, Syntax::Made);
+                let frame = self.top();
+                frame.id = note;
+                frame.cursor = after;
+                frame.last_end = after;
+                self.in_note += 1;
+                // The ID push_frame made goes unused: IDs needn't be dense.
             }
             Tag::FootnoteDefinition(_)
             | Tag::MetadataBlock(_)
@@ -1793,6 +2027,11 @@ impl<'a> Builder<'a> {
             | TagEnd::TableHead
             | TagEnd::TableRow => self.pop_frame(),
             TagEnd::FootnoteDefinition
+                if self.stack.last().is_some_and(|f| f.kind == FrameKind::Note) =>
+            {
+                self.pop_frame();
+            }
+            TagEnd::FootnoteDefinition
             | TagEnd::MetadataBlock(_)
             | TagEnd::DefinitionList
             | TagEnd::DefinitionListTitle
@@ -1903,6 +2142,63 @@ impl<'a> Builder<'a> {
     fn finish(mut self, sizes: &dyn Fn(&str) -> Option<(i64, i64)>) -> Result<Built, ReadError> {
         let root = self.stack.pop().expect("the story");
         let mut objects = self.objects;
+        // Each note is held by the paragraph its mark is in. One whose mark
+        // went unplaced, which the reading's first look rules out, goes
+        // with everything in it, rather than leave the story broken.
+        let held: HashMap<ObjectId, ObjectId> = self.note_marks.iter().copied().collect();
+        let mut gone: HashSet<ObjectId> = HashSet::new();
+        for (id, object) in &mut objects {
+            if let Object::Block(b) = object
+                && b.kind == Kind::Note
+            {
+                match held.get(id) {
+                    Some(&paragraph) => b.parent = paragraph,
+                    None => {
+                        gone.insert(*id);
+                    }
+                }
+            }
+        }
+        if !gone.is_empty() {
+            let mut queue: Vec<ObjectId> = gone.iter().copied().collect();
+            while let Some(id) = queue.pop() {
+                let children: Vec<ObjectId> = objects
+                    .iter()
+                    .filter(|(_, o)| o.parent() == Some(id))
+                    .map(|(c, _)| *c)
+                    .collect();
+                for c in children {
+                    if gone.insert(c) {
+                        queue.push(c);
+                    }
+                }
+            }
+            objects.retain(|(id, _)| !gone.contains(id));
+            for id in &gone {
+                self.sources.remove(id);
+                self.note_sources.remove(id);
+            }
+        }
+        // And a mark whose note never came is a mark no longer.
+        let notes: HashSet<ObjectId> = objects
+            .iter()
+            .filter(|(_, o)| matches!(o, Object::Block(b) if b.kind == Kind::Note))
+            .map(|(id, _)| *id)
+            .collect();
+        for &(note, paragraph) in &self.note_marks {
+            if notes.contains(&note) {
+                continue;
+            }
+            if let Some((_, Object::Paragraph(p))) =
+                objects.iter_mut().find(|(id, _)| *id == paragraph)
+            {
+                for run in &mut p.runs {
+                    if doc::mark_of(&run.props) == Some(note) {
+                        Arc::make_mut(&mut run.props).remove(keys::NOTE);
+                    }
+                }
+            }
+        }
         objects.extend(self.sheet.iter().cloned());
         objects.push((
             ObjectId(0),
@@ -1964,6 +2260,8 @@ impl<'a> Builder<'a> {
             inline: self.inline,
             habits,
             definitions: self.definitions,
+            notes: self.note_sources,
+            labels: self.labels,
         })
     }
 }
@@ -2180,13 +2478,16 @@ mod tests {
 
     /// The definitions noted as they're read are the story's paragraphs
     /// that are definitions, in reading order: in the story, in quotes, in
-    /// lists' items, and footnotes, before and after other blocks.
+    /// lists' items, and footnotes kept as written, as one no text refers
+    /// to is, before and after other blocks. A footnote text refers to is a
+    /// note.
     #[test]
     fn definitions_are_noted_in_reading_order() {
         let text = "[a]: https://a.example\n\n# Title [a] [b] [c] [^1]\n\n\
             > [b]: https://b.example\n> Quoted.\n>\n> [c]: <https://c.example> \"C\"\n\n\
             - item\n\n  [d]: /d\n- [e]: /e\n\n\
             [^1]: A footnote.\n\n\
+            [^2]: Unreferenced.\n\n\
             Text [d] [e].\n\n[f]: /f\n";
         let settings = Settings {
             sheet: &[],
@@ -2205,6 +2506,12 @@ mod tests {
             })
             .collect();
         assert_eq!(walked.len(), 7, "{}", document.dump());
+        let notes: Vec<ObjectId> = document
+            .subtree(document.root())
+            .into_iter()
+            .filter(|&id| document.is_note(id))
+            .collect();
+        assert_eq!(notes.len(), 1, "{}", document.dump());
         assert_eq!(read.file.definitions, walked);
     }
 }

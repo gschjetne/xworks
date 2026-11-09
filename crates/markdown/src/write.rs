@@ -17,9 +17,9 @@ use doc::{Document, Kind, Object, ObjectId, Paragraph, Props, Value};
 use story::{StyleSheet, keys};
 
 use crate::inline::{self, Style, Written};
-use crate::read::{self, Settings, line_end, without_ending};
-use crate::shape::{Form, Node, canonical, shape_of, text_kind, vanishes};
-use crate::{File, Habits, Source, Syntax, TextLine};
+use crate::read::{self, line_end, without_ending};
+use crate::shape::{Form, Node, anonymous, canonical, shape_of, text_kind, vanishes};
+use crate::{File, Habits, Source, Syntax, TextLine, fold};
 
 /// What a story holds that Markdown can't: what it is, and the block that
 /// has it.
@@ -75,6 +75,9 @@ pub enum What {
     ListDefinition,
     /// A paragraph that starts a page of its own: a page break.
     PageBreak,
+    /// A note in another series than the footnotes, such as an endnote:
+    /// Markdown's footnotes are all of one kind.
+    Endnote,
 }
 
 impl fmt::Display for What {
@@ -99,6 +102,7 @@ impl fmt::Display for What {
             What::Stylesheet => f.write_str("a change to the stylesheet"),
             What::ListDefinition => f.write_str("a list definition of a list's own"),
             What::PageBreak => f.write_str("a page break"),
+            What::Endnote => f.write_str("an endnote"),
         }
     }
 }
@@ -129,6 +133,8 @@ enum Frame {
     List,
     Item,
     Quote,
+    /// A footnote's definition: a note's blocks, after its label.
+    Note,
 }
 
 /// A container being written.
@@ -206,6 +212,7 @@ impl File {
         let file = self.language.as_deref();
         let language = story_language(document, &diff, file);
         let changed = changed(document, &self.baseline, &diff, language.as_deref(), file);
+        let labels = labels(document, &self.labels);
         let mut writer = Writer {
             file: self,
             document,
@@ -218,6 +225,9 @@ impl File {
             definitions: std::cell::OnceCell::new(),
             last: cache.as_ref(),
             made: HashMap::new(),
+            labels,
+            notes: Vec::new(),
+            emitted: HashSet::new(),
         };
         let written = writer.run();
         let (out, made) = (
@@ -335,6 +345,11 @@ fn changed(
             if !out.insert(x) {
                 break;
             }
+            // A note edited is its definition's change, not its mark's
+            // paragraph's (review dkvf0b3a).
+            if document.is_note(x) || baseline.is_note(x) {
+                break;
+            }
             at = document.parent(x).or_else(|| baseline.parent(x));
         }
     }
@@ -358,6 +373,54 @@ struct Writer<'a> {
     definitions: std::cell::OnceCell<Vec<(Option<String>, String)>>,
     last: Option<&'a Cache>,
     made: HashMap<ObjectId, Made>,
+    /// The label each note's mark is written with.
+    labels: HashMap<ObjectId, String>,
+    /// The definitions of the notes the file had, where they were, each
+    /// with what's written there: as they were (none), afresh, or nothing
+    /// for a note that's gone; in the file's order.
+    notes: Vec<(Range<usize>, ObjectId, Option<String>)>,
+    /// The notes whose definitions are written.
+    emitted: HashSet<ObjectId>,
+}
+
+/// The label each of `document`'s notes is written with, in reading
+/// order: its own, if no note before it has it; or else the smallest
+/// number none has, nor the file, `taken`, folded.
+fn labels(document: &Document, taken: &HashSet<String>) -> HashMap<ObjectId, String> {
+    let mut out = HashMap::new();
+    let mut used: HashSet<String> = HashSet::new();
+    let mut n = 1u64;
+    for id in document.subtree(document.root()) {
+        let Some(b) = document.block(id).filter(|b| b.kind == Kind::Note) else {
+            continue;
+        };
+        let own = match b.props.get(keys::LABEL) {
+            Some(Value::Text(l)) if valid_label(l) && !used.contains(&fold(l)) => Some(l.clone()),
+            _ => None,
+        };
+        let label = own.unwrap_or_else(|| {
+            loop {
+                let candidate = n.to_string();
+                n += 1;
+                if !used.contains(&candidate) && !taken.contains(&candidate) {
+                    break candidate;
+                }
+            }
+        });
+        used.insert(fold(&label));
+        out.insert(id, label);
+    }
+    out
+}
+
+/// Whether `label` can be a footnote's: some characters, no space, nor
+/// what would end it.
+fn valid_label(label: &str) -> bool {
+    !label.is_empty()
+        && label.chars().count() <= 100
+        && !label
+            .chars()
+            .any(|c| c.is_whitespace() || c.is_control() || matches!(c, '[' | ']' | '\\' | '^'))
 }
 
 impl<'a> Writer<'a> {
@@ -379,6 +442,7 @@ impl<'a> Writer<'a> {
     }
 
     fn run(&mut self) -> Result<(), Unheld> {
+        self.plan_notes()?;
         let (front, added) = self.front_matter();
         if let Some(front) = front {
             self.out.push_str(&front);
@@ -386,6 +450,25 @@ impl<'a> Writer<'a> {
         let root = self.document.root();
         let children = self.document.children(root).to_vec();
         self.open.push(Open::new(root, Frame::Root, children, true));
+        self.write_open()?;
+        self.trailing_notes()?;
+        if !self.file.final_newline {
+            if self.out.ends_with("\r\n") {
+                self.out.truncate(self.out.len() - 2);
+            } else if self.out.ends_with(['\n', '\r']) {
+                self.out.pop();
+            }
+        }
+        // A thematic break first would be read as front matter's start,
+        // if another follows: a blank line first.
+        if !added && self.file.front.is_none() && read::front_matter(&self.out).is_some() {
+            self.out.insert_str(0, self.file.ending);
+        }
+        Ok(())
+    }
+
+    /// Writes what's open, until nothing is.
+    fn write_open(&mut self) -> Result<(), Unheld> {
         while let Some(top) = self.open.last_mut() {
             if top.next >= top.children.len() {
                 self.close()?;
@@ -401,17 +484,197 @@ impl<'a> Writer<'a> {
             top.next += 1;
             self.child(child)?;
         }
-        if !self.file.final_newline {
-            if self.out.ends_with("\r\n") {
-                self.out.truncate(self.out.len() - 2);
-            } else if self.out.ends_with(['\n', '\r']) {
-                self.out.pop();
+        Ok(())
+    }
+
+    // ---- notes
+
+    /// What's written of each note the file had, where its definition was:
+    /// as it was, if neither it nor its label changed; afresh in its
+    /// place, if it was edited; nothing, if it's gone.
+    fn plan_notes(&mut self) -> Result<(), Unheld> {
+        let mut planned: Vec<(Range<usize>, ObjectId, Option<String>)> = Vec::new();
+        let mut file_notes: Vec<(&ObjectId, &crate::NoteSource)> = self.file.notes.iter().collect();
+        file_notes.sort_by_key(|(_, s)| s.lines.start);
+        for (&note, source) in file_notes {
+            let alive = self.document.is_note(note);
+            let label = self.labels.get(&note);
+            let had = match self
+                .baseline
+                .block(note)
+                .and_then(|b| b.props.get(keys::LABEL))
+            {
+                Some(Value::Text(l)) => Some(l),
+                _ => None,
+            };
+            let what = if !alive {
+                Some(String::new())
+            } else if self.unchanged(note) && label == had {
+                None
+            } else {
+                Some(self.definition(note, &source.prefix)?)
+            };
+            planned.push((source.lines.clone(), note, what));
+        }
+        self.notes = planned;
+        Ok(())
+    }
+
+    /// Note `note`'s definition, written afresh: its label, and its blocks,
+    /// the first on the label's line and the rest indented under it, each
+    /// line after what its containers put there, `prefix`.
+    fn definition(&mut self, note: ObjectId, prefix: &str) -> Result<String, Unheld> {
+        let b = self.document.block(note).expect("a note");
+        for (key, value) in &b.props {
+            match key.as_str() {
+                keys::LABEL => {}
+                keys::SERIES => {
+                    let footnote = match value {
+                        Value::Ref(id) => self.sheet.footnotes().id == Some(*id),
+                        _ => true,
+                    };
+                    if !footnote {
+                        return Err(Unheld {
+                            block: note,
+                            what: What::Endnote,
+                        });
+                    }
+                }
+                _ => {
+                    return Err(Unheld {
+                        block: note,
+                        what: What::Property(key.clone()),
+                    });
+                }
             }
         }
-        // A thematic break first would be read as front matter's start,
-        // if another follows: a blank line first.
-        if !added && self.file.front.is_none() && read::front_matter(&self.out).is_some() {
-            self.out.insert_str(0, self.file.ending);
+        let label = self.labels.get(&note).cloned().unwrap_or_default();
+        let rest: String = prefix
+            .chars()
+            .map(|c| if c == '>' { '>' } else { ' ' })
+            .collect();
+        let mut open = Open::new(note, Frame::Note, b.children.clone(), false);
+        open.first = format!("{prefix}[^{label}]: ");
+        open.rest = format!("{rest}    ");
+        let out = std::mem::take(&mut self.out);
+        let around = std::mem::replace(&mut self.open, vec![open]);
+        let written = self.write_open();
+        let text = std::mem::replace(&mut self.out, out);
+        self.open = around;
+        written.map(|()| text)
+    }
+
+    /// The file's text in `range`, as it's written: with `splices` to it,
+    /// and each note's definition in it as it's written now. Notes whose
+    /// definitions it writes are written.
+    fn spliced(&mut self, range: Range<usize>, splices: &[(Range<usize>, String)]) -> String {
+        let text = self.text();
+        let mut all: Vec<(Range<usize>, String)> = splices
+            .iter()
+            .filter(|(r, _)| r.start >= range.start && r.end <= range.end)
+            .cloned()
+            .collect();
+        for (lines, note, what) in &self.notes {
+            if lines.start < range.start || lines.end > range.end {
+                continue;
+            }
+            match what {
+                None => {
+                    self.emitted.insert(*note);
+                }
+                Some(written) if !written.is_empty() => {
+                    self.emitted.insert(*note);
+                    all.push((lines.clone(), written.clone()));
+                }
+                Some(_) => {
+                    // Gone: its lines, and a blank line after them, or
+                    // else before.
+                    let blank = |r: &Range<usize>| {
+                        text[r.clone()]
+                            .trim_matches(['>', ' ', '\t', '\n', '\r'])
+                            .is_empty()
+                    };
+                    let after = lines.end..line_end(text, lines.end);
+                    let gone = if after.end > after.start && after.end <= range.end && blank(&after)
+                    {
+                        lines.start..after.end
+                    } else {
+                        let before_start = text[..lines.start.saturating_sub(1)]
+                            .rfind(['\n', '\r'])
+                            .map_or(0, |i| i + 1);
+                        let before = before_start..lines.start;
+                        if before.start >= range.start
+                            && before.end > before.start
+                            && blank(&before)
+                        {
+                            before.start..lines.end
+                        } else {
+                            lines.clone()
+                        }
+                    };
+                    all.push((gone, String::new()));
+                }
+            }
+        }
+        all.sort_by_key(|(r, _)| r.start);
+        let mut out = String::with_capacity(range.len());
+        let mut at = range.start;
+        for (r, s) in all {
+            if r.start < at {
+                continue;
+            }
+            out.push_str(&text[at..r.start]);
+            out.push_str(&s);
+            at = r.end;
+        }
+        out.push_str(&text[at..range.end]);
+        out
+    }
+
+    /// Writes the definitions of the notes not yet written, after the
+    /// story, where files keep them: those of new notes, and those whose
+    /// places weren't written as the file had them.
+    fn trailing_notes(&mut self) -> Result<(), Unheld> {
+        let notes: Vec<ObjectId> = self
+            .document
+            .subtree(self.document.root())
+            .into_iter()
+            .filter(|&id| self.document.is_note(id) && !self.emitted.contains(&id))
+            .collect();
+        for note in notes {
+            let planned = self
+                .notes
+                .iter()
+                .find(|(_, n, _)| *n == note)
+                .map(|(lines, _, what)| (lines.clone(), what.clone()));
+            let text = match planned {
+                // As it was, where it was alone on its lines.
+                Some((lines, None))
+                    if self
+                        .file
+                        .notes
+                        .get(&note)
+                        .is_some_and(|s| s.prefix.is_empty()) =>
+                {
+                    let mut text = self.text()[lines].to_string();
+                    if !text.ends_with(['\n', '\r']) {
+                        text.push_str(self.ending());
+                    }
+                    text
+                }
+                _ => self.definition(note, "")?,
+            };
+            let e = self.ending();
+            if !self.out.is_empty() {
+                if !self.out.ends_with(['\n', '\r']) {
+                    self.out.push_str(e);
+                }
+                if !self.out.ends_with(&format!("{e}{e}")) {
+                    self.out.push_str(e);
+                }
+            }
+            self.out.push_str(&text);
+            self.emitted.insert(note);
         }
         Ok(())
     }
@@ -460,8 +723,8 @@ impl<'a> Writer<'a> {
         }
         let start = sources[&last].lines.end;
         let stop = sources[&before].lines.end;
-        let text = &self.file.text[start..stop];
-        self.out.push_str(text);
+        let text = self.spliced(start..stop, &[]);
+        self.out.push_str(&text);
         if !self.out.is_empty() && !self.out.ends_with(['\n', '\r']) {
             self.out.push_str(self.file.ending);
         }
@@ -558,24 +821,11 @@ impl<'a> Writer<'a> {
     }
 
     /// The file's lines `range`, as they were but for `splices` to them,
-    /// ending in a line ending.
+    /// and the notes' definitions in them as they're written now, ending
+    /// in a line ending.
     fn whole(&mut self, range: Range<usize>, splices: &[(Range<usize>, String)]) {
-        let text = self.text();
-        let mut splices: Vec<&(Range<usize>, String)> = splices
-            .iter()
-            .filter(|(r, _)| r.start >= range.start && r.end <= range.end)
-            .collect();
-        splices.sort_by_key(|(r, _)| r.start);
-        let mut at = range.start;
-        for (r, s) in splices {
-            if r.start < at {
-                continue;
-            }
-            self.out.push_str(&text[at..r.start]);
-            self.out.push_str(s);
-            at = r.end;
-        }
-        self.out.push_str(&text[at..range.end]);
+        let text = self.spliced(range, splices);
+        self.out.push_str(&text);
         if !self.out.ends_with(['\n', '\r']) && !self.out.is_empty() {
             self.out.push_str(self.file.ending);
         }
@@ -713,8 +963,8 @@ impl<'a> Writer<'a> {
                 let start = self.file.front.as_ref().map_or(0, |f| f.end);
                 match src {
                     Some(src) if top.original && src.prev.is_none() && !src.lines.is_empty() => {
-                        let gap = &self.text()[start..src.lines.start];
-                        self.out.push_str(gap);
+                        let gap = self.spliced(start..src.lines.start, &[]);
+                        self.out.push_str(&gap);
                     }
                     _ if self.file.front.is_some() => self.fresh(""),
                     _ => {}
@@ -729,9 +979,10 @@ impl<'a> Writer<'a> {
             && !had.lines.is_empty()
             && had.lines.end <= src.lines.start
         {
-            let gap = &self.text()[had.lines.end..src.lines.start];
-            if gap.contains(['\n', '\r']) || (prev_whole && whole) {
-                self.out.push_str(gap);
+            let range = had.lines.end..src.lines.start;
+            if self.text()[range.clone()].contains(['\n', '\r']) || (prev_whole && whole) {
+                let gap = self.spliced(range, &[]);
+                self.out.push_str(&gap);
                 return;
             }
         }
@@ -756,6 +1007,25 @@ impl<'a> Writer<'a> {
             }
             _ => self.fresh(""),
         }
+    }
+
+    /// Whether the file's text in `range` is blank, but for the notes'
+    /// definitions in it.
+    fn blank_but_notes(&self, range: Range<usize>) -> bool {
+        let text = self.text();
+        // Blank but for the quotes' marks it may be in.
+        let blank = |s: &str| s.trim_matches(['>', ' ', '\t', '\n', '\r']).is_empty();
+        let mut at = range.start;
+        for (lines, _, _) in &self.notes {
+            if lines.start < at || lines.end > range.end {
+                continue;
+            }
+            if !blank(&text[at..lines.start]) {
+                return false;
+            }
+            at = lines.end;
+        }
+        blank(&text[at..range.end])
     }
 
     /// The marker the next item of list `list` has: its bullet, or its
@@ -790,24 +1060,46 @@ impl<'a> Writer<'a> {
                     && !src.lines.is_empty()
                     && had_last == Some(&last)
                 {
-                    let tail = &self.file.text[src.lines.end..];
-                    if tail.trim().is_empty() {
-                        let tail = tail.to_string();
+                    // Blank, but for notes' definitions, as files keep
+                    // them at their ends.
+                    let range = src.lines.end..self.file.text.len();
+                    if self.blank_but_notes(range.clone()) {
+                        let tail = self.spliced(range, &[]);
                         self.out.push_str(&tail);
                     }
                 } else if open.prev.is_none() && self.unchanged(open.id) {
                     // A file of blank lines, as it was.
                     let start = self.file.front.as_ref().map_or(0, |f| f.end);
-                    let rest = &self.file.text[start..];
-                    if rest.trim().is_empty() {
-                        let rest = rest.to_string();
+                    let range = start..self.file.text.len();
+                    if self.blank_but_notes(range.clone()) {
+                        let rest = self.spliced(range, &[]);
                         self.out.push_str(&rest);
                     }
                 }
             }
-            Frame::Item | Frame::Quote if open.pending => {
+            Frame::Item | Frame::Quote | Frame::Note if open.pending => {
                 // Nothing in it: its marker alone.
                 self.fresh("");
+            }
+            Frame::Item | Frame::Quote if open.original => {
+                // A note's definition after its last block, as a quote
+                // may end with: what the file had there, as it's written.
+                let sources = &self.file.sources;
+                if let (Some((last, _)), Some(container)) = (open.prev, sources.get(&open.id))
+                    && let Some(had) = sources.get(&last).filter(|s| s.parent == open.id)
+                    && !had.lines.is_empty()
+                    && had.lines.end < container.lines.end
+                {
+                    let range = had.lines.end..container.lines.end;
+                    let noted = self
+                        .notes
+                        .iter()
+                        .any(|(l, _, _)| l.start >= range.start && l.end <= range.end);
+                    if noted && self.blank_but_notes(range.clone()) {
+                        let tail = self.spliced(range, &[]);
+                        self.out.push_str(&tail);
+                    }
+                }
             }
             _ => {}
         }
@@ -1124,11 +1416,16 @@ impl<'a> Writer<'a> {
         // It writes the first row as the header by its place, never the
         // style.
         let table_header = self.sheet.table_header().is_some();
+        // In a note, its text's Note Text, as reading gives it.
+        let in_note = self.document.note_of(id).is_some();
         let markdown = |role: &str| match (cell, header) {
             (true, true) if table_header => role == story::TABLE_HEADER,
             (true, _) => role == "body",
             (false, _) => {
-                role == "body" || role == "code" || role.strip_prefix("heading-").is_some()
+                role == "body"
+                    || role == "code"
+                    || role.strip_prefix("heading-").is_some()
+                    || (in_note && role == "note-text")
             }
         };
         if style.id.is_some() && !style.role.as_deref().is_some_and(markdown) {
@@ -1170,7 +1467,8 @@ impl<'a> Writer<'a> {
                     keys::FONT => What::Font,
                     keys::SIZE => What::Size,
                     _ if plain => What::Property(key.clone()),
-                    keys::BOLD
+                    keys::NOTE
+                    | keys::BOLD
                     | keys::ITALIC
                     | keys::STRIKETHROUGH
                     | keys::CODE
@@ -1215,6 +1513,7 @@ impl<'a> Writer<'a> {
             spaced_breaks: own.is_some_and(|o| o.spaced_breaks) && !careful,
             references: own.map_or(&[], |o| o.references.as_slice()),
             angled: own.map_or(&[], |o| o.angled.as_slice()),
+            notes: &self.labels,
         }
     }
 
@@ -1258,7 +1557,7 @@ impl<'a> Writer<'a> {
         if rest
             && let (Some(lines), Some((true, base))) = (&had, &base)
             && let Some(out) = self.reuse(id, &chars, base, lines, first)
-            && self.reads_back(&self.content(&out), &expected, within)
+            && self.reads_back(id, &self.content(&out), &expected, within)
         {
             return Ok(out);
         }
@@ -1304,7 +1603,7 @@ impl<'a> Writer<'a> {
                 .iter()
                 .map(|w| Line::Fresh(inline::guard_start(w)))
                 .collect();
-            if self.reads_back(&self.content(&out), &expected, within) {
+            if self.reads_back(id, &self.content(&out), &expected, within) {
                 return Ok(out);
             }
         }
@@ -1422,10 +1721,11 @@ impl<'a> Writer<'a> {
         out
     }
 
-    /// Whether `markdown`, read back as the file would read it, is one
-    /// block of `expected`'s shape: on its own, as a table of one column
-    /// whose header cell it is, or as a quote's first block.
-    fn reads_back(&self, markdown: &str, expected: &[Node], within: Within) -> bool {
+    /// Whether `markdown`, block `id` written, read back as the file
+    /// would read it, is one block of `expected`'s shape: on its own, as a
+    /// table of one column whose header cell it is, or as a quote's first
+    /// block.
+    fn reads_back(&self, id: ObjectId, markdown: &str, expected: &[Node], within: Within) -> bool {
         let cell = within == Within::Cell;
         let mut text = match within {
             Within::Story => markdown.to_string(),
@@ -1450,13 +1750,45 @@ impl<'a> Writer<'a> {
             text.push_str("\n\n");
             text.push_str(&named.join("\n"));
         }
+        // Notes' marks read back as marks, with a definition each; the
+        // labels of notes whose marks it doesn't have, repeated as written,
+        // as such.
+        let mut marked: HashSet<String> = HashSet::new();
+        for node in expected {
+            if let Form::Text { runs, .. } = &node.form {
+                for (_, props) in runs {
+                    for (k, v) in props {
+                        if let (true, Value::Ref(note)) = (k == keys::NOTE, v)
+                            && let Some(label) = self.labels.get(note)
+                        {
+                            marked.insert(fold(label));
+                        }
+                    }
+                }
+            }
+        }
+        let mut taken: HashSet<String> = HashSet::new();
+        let mut notes = String::new();
+        for label in self.labels.values() {
+            let folded = fold(label);
+            if !folded_text_has(&folded_text(&text), &folded) {
+                continue;
+            }
+            if !marked.contains(&folded) {
+                taken.insert(folded);
+            }
+            notes.push_str(&format!("\n\n[^{label}]: x"));
+        }
+        text.push_str(&notes);
+        // In a note, a reference is never a mark, as it's read in a
+        // definition: every label it has is taken.
+        if self.document.note_of(id).is_some() {
+            taken.extend(read::footnote_labels(&text));
+        }
         let sheet = story::sheet_objects(self.document);
-        let settings = Settings {
-            sheet: &sheet,
-            language: None,
-            sizes: &|_| None,
-        };
-        let Ok(read) = read::read(text.as_bytes(), &settings) else {
+        let Ok(read) = read::read_taken(text.as_bytes(), &sheet, None, 1, &taken)
+            .and_then(|read| read.finish(&|_| None))
+        else {
             return false;
         };
         let document = &read.document;
@@ -1482,8 +1814,11 @@ impl<'a> Writer<'a> {
                 inner
             }
         };
-        let mut got = shape_of(document, self.sheet, first);
-        let mut expected = expected.to_vec();
+        let mut got: Vec<Node> = shape_of(document, self.sheet, first)
+            .into_iter()
+            .map(anonymous)
+            .collect();
+        let mut expected: Vec<Node> = expected.iter().cloned().map(anonymous).collect();
         if cell {
             // A cell's alignment is its column's, which the row says.
             for node in got.iter_mut().chain(expected.iter_mut()) {
@@ -1575,7 +1910,7 @@ impl<'a> Writer<'a> {
                     }
                 }
             };
-            if self.reads_back(&self.content(&lines), &expected, Within::Story) {
+            if self.reads_back(id, &self.content(&lines), &expected, Within::Story) {
                 return Ok(lines);
             }
         }
@@ -1788,7 +2123,7 @@ impl<'a> Writer<'a> {
                 self.style(id, careful, true),
             );
             let line = written.first().map(|w| w.text.clone()).unwrap_or_default();
-            if self.reads_back(&line, &expected, Within::Cell) {
+            if self.reads_back(id, &line, &expected, Within::Cell) {
                 return Ok(line);
             }
         }
@@ -2041,8 +2376,13 @@ pub(crate) fn is_definition(p: &Paragraph) -> bool {
 /// back to check it is read with only those its labels name.
 const MANY_DEFINITIONS: usize = 64;
 
-/// `s` case folded, nearly as CommonMark matches labels: lowercase, and
-/// `ß` and `ẞ` as `ss`.
-fn fold(s: &str) -> String {
-    s.to_lowercase().to_uppercase().to_lowercase()
+/// `text`, case folded, for finding labels in it.
+fn folded_text(text: &str) -> String {
+    fold(text)
+}
+
+/// Whether `text`, folded, has footnote label `label`, folded, as a
+/// reference: `[^label]`.
+fn folded_text_has(text: &str, label: &str) -> bool {
+    text.contains(&format!("[^{label}]"))
 }

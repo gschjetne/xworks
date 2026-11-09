@@ -2,7 +2,9 @@
 //! 8): any bytes read as a story or give an error, never a panic, a hang
 //! or unbounded memory; a story read is written back untouched as the
 //! same bytes; and written afresh, as a new file, it reads back as the
-//! same story. Seed it with spec/markdown/files/:
+//! same story, its footnotes' notes too (M3's W4), each a definition
+//! after the rest. Seed it with spec/markdown/files/, whose footnotes.md
+//! has notes in paragraphs, quotes and tables' cells:
 //!
 //! ```text
 //! cargo +nightly fuzz run markdown_file corpus/markdown_file ../spec/markdown/files
