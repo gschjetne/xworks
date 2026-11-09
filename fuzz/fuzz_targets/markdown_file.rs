@@ -8,7 +8,10 @@
 //! The bytes after the input's last NUL, if it has one, are edits, four
 //! bytes each, at most eight (crates/markdown/tests/edits): each made in
 //! turn and written through the file that wrote the story untouched, as
-//! typing writes, which writes what a writer that never wrote it does.
+//! typing writes, which writes what a writer that never wrote it does;
+//! and a note deleted by its mark never has a story written refused, but
+//! for what its mark's line has that can't be written afresh, as typing a
+//! letter where the mark was shows.
 //!
 //! Seed it with spec/markdown/files/, whose footnotes.md has notes in
 //! paragraphs, quotes and tables' cells:
@@ -60,16 +63,44 @@ fuzz_target!(|input: &[u8]| {
         "a story read untouched writes back as it was"
     );
     let mut document = read.document.clone();
+    let mut held = true;
     for edit in script.chunks_exact(4).take(8) {
         let edit = [edit[0], edit[1], edit[2], edit[3]];
-        if edits::apply(&mut document, edit).is_none() {
+        let before = document.clone();
+        let Some(what) = edits::apply(&mut document, edit) else {
             continue;
-        }
+        };
+        let written = file.write(&document, sheet);
         assert_eq!(
-            file.write(&document, sheet),
+            written,
             read.file.clone().write(&document, sheet),
             "an edit written through the file is written as afresh"
         );
+        if held && what == edits::NOTE_DELETED && written.is_err() {
+            // Typed in where its mark was instead, written afresh.
+            let mut typed = before.clone();
+            for id in document.changed_since(&before) {
+                let Some(p) = before.paragraph(id) else {
+                    continue;
+                };
+                for (at, note) in p.marks() {
+                    if !document.is_note(note) {
+                        let op = doc::Op::InsertText {
+                            paragraph: id,
+                            offset: at,
+                            text: "x".into(),
+                            runs: vec![doc::Run::new(1, doc::Props::new())],
+                        };
+                        typed.apply(&op).expect("it types");
+                    }
+                }
+            }
+            assert!(
+                read.file.clone().write(&typed, sheet).is_err(),
+                "a note deleted has the story refused: {written:?}"
+            );
+        }
+        held = written.is_ok();
     }
     // What pulldown-cmark reads as nothing is kept as it was written, but
     // where it's written afresh it may read as something: only stories
