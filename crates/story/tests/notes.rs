@@ -229,6 +229,58 @@ fn a_mark_is_its_number_small_and_raised() {
     assert_eq!(laid.marks.len(), 2);
 }
 
+/// A mark is sized by the text it's in, as a superscript is (project
+/// owner, 2026-11-09, review n10tc38g): its series' share of the text's
+/// size, so a mark in a heading is larger than one in the body, and one
+/// in text set larger is larger too; each sheet's share is its own.
+#[test]
+fn a_mark_is_sized_by_the_text_its_in() {
+    let size = |l: &text::Layout| l.lines[0].runs[0].size;
+    for name in ["neutral", "book", "technical"] {
+        let spec = sheet_spec(name);
+        let heading = match noted("Heading¤", &["a"], false) {
+            BlockSpec::Noted(_, runs, notes) => BlockSpec::Noted("Heading 1".into(), runs, notes),
+            _ => unreachable!(),
+        };
+        let mut large = noted("Large¤", &["c"], false);
+        if let BlockSpec::Noted(_, runs, _) = &mut large {
+            for (_, props) in runs.iter_mut() {
+                props.insert(keys::SIZE.to_string(), Value::Int(24 * text::units::POINT));
+            }
+        }
+        let document = story::build(
+            &spec,
+            &[heading, noted("Body¤ text.", &["b"], false), large],
+        );
+        let sheet = StyleSheet::of(&document, &StyleSheet::from_spec(&spec));
+        let share = sheet.footnotes().mark_size;
+        let laid = story::lay_out(&document, &sheet, fonts(), WIDTH);
+        let marks: Vec<(i64, i64)> = laid
+            .iter()
+            .filter(|p| p.place.note.is_none())
+            .map(|p| (size(&p.layout), size(&p.marks[0].number)))
+            .collect();
+        assert_eq!(marks.len(), 3, "{name}");
+        for &(text, mark) in &marks {
+            assert_eq!(mark, text * share / 1000, "{name}: {share} of {text}");
+        }
+        assert!(marks[0].1 > marks[1].1, "{name}: larger in the heading");
+        assert!(marks[2].1 > marks[1].1, "{name}: larger in larger text");
+    }
+    assert_eq!(
+        StyleSheet::from_spec(&sheet_spec("neutral"))
+            .footnotes()
+            .mark_size,
+        650
+    );
+    assert_eq!(
+        StyleSheet::from_spec(&sheet_spec("book"))
+            .footnotes()
+            .mark_size,
+        700
+    );
+}
+
 /// A note's blocks are laid out as an inset under the paragraph whose
 /// mark names it: further in, its number its first paragraph's marker, a
 /// bar at its edge, and each place naming the note.

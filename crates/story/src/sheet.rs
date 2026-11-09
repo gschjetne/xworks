@@ -465,6 +465,12 @@ pub struct StyleSpec {
     /// The number that page takes, 1 to 9 999; 0 continues the numbers.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub page_break_number: Option<u32>,
+    /// How large a note's mark is, in thousandths of the size of the text
+    /// it's in, 250 to 1 000: only a character style sets it, and only
+    /// where a note series marks its notes' numbers in it, or in a style
+    /// based on it (M3's W4; project owner, 2026-11-09, review n10tc38g).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mark_size: Option<u32>,
 }
 
 /// What the whole document shares, as a file gives it.
@@ -902,6 +908,18 @@ impl SheetSpec {
         if self.defaults.size.is_none() || self.defaults.colour.is_none() {
             return invalid("the defaults must give a size and a colour");
         }
+        // Only a mark is sized by its text (review n10tc38g).
+        if let Some(s) = self
+            .paragraph
+            .iter()
+            .chain([&self.defaults])
+            .find(|s| s.mark_size.is_some())
+        {
+            return invalid(format!(
+                "{:?} sizes notes' marks, which only a character style does",
+                s.name
+            ));
+        }
         for (what, styles) in [
             ("paragraph style", &self.paragraph),
             ("character style", &self.character),
@@ -1093,6 +1111,14 @@ impl Names<'_> {
         {
             return invalid("a line height must be from 250 to 10 000 thousandths, or 0");
         }
+        let sizes = crate::styles::MARK_SIZES;
+        if s.mark_size.is_some_and(|m| !sizes.contains(&i64::from(m))) {
+            return invalid(format!(
+                "a mark's size must be from {} to {} thousandths of its text's",
+                sizes.start(),
+                sizes.end()
+            ));
+        }
         if s.heading.is_some_and(|h| h > 6) {
             return invalid("a heading's level must be 1 to 6, or 0");
         }
@@ -1183,6 +1209,9 @@ impl Ids {
         }
         if let Some(h) = s.line_height {
             put(keys::LINE_HEIGHT, Value::Int(i64::from(h)));
+        }
+        if let Some(m) = s.mark_size {
+            put(keys::MARK_SIZE, Value::Int(i64::from(m)));
         }
         if let Some(tabs) = s.tabs.as_ref().and_then(|t| self.tabs.get(t)) {
             put(keys::TABS, Value::Ref(*tabs));
@@ -1639,7 +1668,10 @@ impl SheetSpec {
             lists: Vec::new(),
             page: None,
             pages,
-            defaults: spec_values(document, &sheet.props),
+            defaults: StyleSpec {
+                mark_size: None,
+                ..spec_values(document, &sheet.props)
+            },
             paragraph: Vec::new(),
             character: Vec::new(),
             notes: Vec::new(),
@@ -1774,6 +1806,8 @@ impl SheetSpec {
                     s.role = role(props);
                     s.based_on = style.base.and_then(name_of);
                     if style.kind == StyleKind::Paragraph {
+                        // Only a character style sizes marks.
+                        s.mark_size = None;
                         spec.paragraph.push(s);
                     } else {
                         spec.character.push(s);
@@ -1869,6 +1903,10 @@ fn spec_values(document: &Document, props: &Props) -> StyleSpec {
         Some(Value::Int(n)) if (0..=crate::styles::MOST_PAGE_NUMBER).contains(n) => {
             u32::try_from(*n).ok()
         }
+        _ => None,
+    };
+    s.mark_size = match props.get(keys::MARK_SIZE) {
+        Some(Value::Int(n)) if crate::styles::MARK_SIZES.contains(n) => u32::try_from(*n).ok(),
         _ => None,
     };
     s

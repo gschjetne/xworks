@@ -83,8 +83,10 @@
         (name: "Code", role: "code", face: "Code", size: Pt(11), ligatures: (standard: false, contextual: false)),
         (name: "Link", role: "link", colour: "Ink", underline: true),
         (name: "Strikethrough", role: "strikethrough", strikethrough: true),
-        // A note's mark's number, small and raised (M3's W4).
-        (name: "Note Reference", role: "note-reference", size: Pt(8)),
+        // A note's mark's number, small and raised (M3's W4): 65% of the
+        // size of the text it's in, as Word's superscript is
+        // (review n10tc38g).
+        (name: "Note Reference", role: "note-reference", mark_size: 650),
     ],
     // The note series (M3's W4). A manuscript's notes in its text's size,
     // single-spaced, a line apart.

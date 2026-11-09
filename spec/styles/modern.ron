@@ -95,8 +95,10 @@
         (name: "Code", role: "code", face: "Code", size: Pt(9.5), ligatures: (standard: false, contextual: false)),
         (name: "Link", role: "link", colour: "Link"),
         (name: "Strikethrough", role: "strikethrough", strikethrough: true),
-        // A note's mark's number, small and raised (M3's W4).
-        (name: "Note Reference", role: "note-reference", size: Pt(7)),
+        // A note's mark's number, small and raised (M3's W4): 65% of the
+        // size of the text it's in, as Word's superscript is
+        // (review n10tc38g).
+        (name: "Note Reference", role: "note-reference", mark_size: 650),
     ],
     // The note series (M3's W4). Notes in the text's face, small, numbered
     // through the document.

@@ -314,6 +314,7 @@ pub(crate) fn show(document: &Document, key: &str, value: Option<&Value>) -> Str
             let pt = *n as f64 / text::units::POINT as f64;
             format!("{} pt", (pt * 100.0).round() / 100.0)
         }
+        Some(Value::Int(n)) if key == keys::MARK_SIZE => crate::styles::share(*n),
         Some(Value::Int(n)) => n.to_string(),
         Some(Value::Bool(b)) => if *b { "on" } else { "off" }.to_string(),
         Some(Value::Text(t)) if key == keys::ALIGN => {

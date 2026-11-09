@@ -147,6 +147,16 @@ pub fn own(
     ))
 }
 
+/// How large a note's mark may be, in thousandths of the size of the text
+/// it's in ([`keys::MARK_SIZE`]): from a quarter of it to all of it.
+pub const MARK_SIZES: std::ops::RangeInclusive<i64> = 250..=1000;
+
+/// A share in thousandths as a person reads it, in per cent: 650 as
+/// "65%", 667 as "66.7%".
+pub fn share(per_mille: i64) -> String {
+    format!("{}%", per_mille as f64 / 10.0)
+}
+
 /// What a value of each key may be: a check that it's of the right kind
 /// and within its limits.
 pub fn valid(key: &str) -> fn(&Value) -> bool {
@@ -167,6 +177,9 @@ pub fn valid(key: &str) -> fn(&Value) -> bool {
     }
     fn line_height(v: &Value) -> bool {
         matches!(v, Value::Int(n) if *n == 0 || (250..=10_000).contains(n))
+    }
+    fn mark_size(v: &Value) -> bool {
+        matches!(v, Value::Int(n) if MARK_SIZES.contains(n))
     }
     fn colour(v: &Value) -> bool {
         matches!(v, Value::Text(t) if parse_colour(t).is_some())
@@ -237,6 +250,7 @@ pub fn valid(key: &str) -> fn(&Value) -> bool {
         keys::SPACE_BEFORE | keys::SPACE_AFTER => space,
         keys::INDENT_START | keys::INDENT_END | keys::INDENT_FIRST => indent,
         keys::LINE_HEIGHT => line_height,
+        keys::MARK_SIZE => mark_size,
         keys::TABS | keys::DOCUMENT_TABS => tabs,
         keys::HEADING => heading,
         keys::PAGE_WIDTH | keys::PAGE_HEIGHT => page,
@@ -778,8 +792,16 @@ pub struct NoteSeries {
     /// Where its notes go.
     pub place: crate::sheet::NotePlace,
     /// What its marks' numbers set, over the text they're in: its
-    /// reference style's values.
+    /// reference style's values, but for their size, which is
+    /// [`NoteSeries::mark_size`]'s share of the text's.
     pub reference: CharValues,
+    /// Its reference style, if the sheet has it.
+    pub reference_style: Option<ObjectId>,
+    /// How large its marks are, in thousandths of the size of the text
+    /// each is in ([`keys::MARK_SIZE`]): its reference style's, along its
+    /// chain, or else the program's; where neither says, the text's own
+    /// size.
+    pub mark_size: i64,
     /// The paragraph style of its notes' text, if the sheet has it.
     pub text: Option<ObjectId>,
     /// How long the rule above a page's notes is; none if 0.
@@ -822,6 +844,8 @@ impl NoteSeries {
                 crate::sheet::NotePlace::Page
             },
             reference: CharValues::default(),
+            reference_style: None,
+            mark_size: 1000,
             text: None,
             separator: 0,
             most: 1000,
@@ -830,13 +854,15 @@ impl NoteSeries {
     }
 }
 
-/// The series `id` resolved from its properties, `props`.
+/// The series `id` resolved from its properties, `props`, its marks sized
+/// as `fallback`'s of its role are where its reference style doesn't say.
 fn note_series(
     document: &Document,
     id: ObjectId,
     name: String,
     role: Option<String>,
     props: &Props,
+    fallback: Option<&StyleSheet>,
 ) -> NoteSeries {
     let text = |key: &str| match props.get(key) {
         Some(Value::Text(t)) => Some(t.clone()),
@@ -852,6 +878,31 @@ fn note_series(
     };
     let endnotes = role.as_deref() == Some("endnotes");
     let plain = NoteSeries::plain(endnotes);
+    let reference_style = style(keys::REFERENCE_STYLE, StyleKind::Character);
+    let mark_size = reference_style
+        .and_then(|s| {
+            find(
+                document,
+                Some(s),
+                keys::MARK_SIZE,
+                false,
+                &valid(keys::MARK_SIZE),
+            )
+        })
+        .and_then(|(v, _)| match v {
+            Value::Int(n) => Some(n),
+            _ => None,
+        })
+        .or_else(|| {
+            fallback.map(|f| {
+                if endnotes {
+                    f.endnotes.mark_size
+                } else {
+                    f.footnotes.mark_size
+                }
+            })
+        })
+        .unwrap_or(plain.mark_size);
     NoteSeries {
         id: Some(id),
         numbering: text(keys::NUMBERING)
@@ -863,9 +914,11 @@ fn note_series(
         place: text(keys::NOTE_PLACE)
             .and_then(|p| crate::sheet::NotePlace::of(&p))
             .unwrap_or(plain.place),
-        reference: style(keys::REFERENCE_STYLE, StyleKind::Character)
+        reference: reference_style
             .map(|s| CharValues::of_style(document, s))
             .unwrap_or_default(),
+        reference_style,
+        mark_size,
         text: style(keys::TEXT_STYLE, StyleKind::Paragraph),
         separator: int(keys::SEPARATOR, 0..=2000 * MILLIMETRE).unwrap_or(0),
         most: int(keys::MOST, 0..=1000).unwrap_or(plain.most),
@@ -1168,7 +1221,14 @@ impl StyleSheet {
                     values: CharValues::of_style(document, id),
                 }),
                 StyleKind::List => lists.push(list_style(id, name, role, &style.props)),
-                StyleKind::Notes => notes.push(note_series(document, id, name, role, &style.props)),
+                StyleKind::Notes => notes.push(note_series(
+                    document,
+                    id,
+                    name,
+                    role,
+                    &style.props,
+                    fallback,
+                )),
                 StyleKind::Page => pages.extend(page_style(document, id)),
                 StyleKind::Face | StyleKind::Colour | StyleKind::Tabs => {
                     let inner = match style.kind {
@@ -1254,6 +1314,7 @@ impl StyleSheet {
                 .or_else(|| {
                     fallback.map(|f| NoteSeries {
                         id: None,
+                        reference_style: None,
                         text: None,
                         ..if endnotes {
                             f.endnotes.clone()

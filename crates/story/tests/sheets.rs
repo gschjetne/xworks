@@ -146,8 +146,17 @@ fn every_stylesheet_has_footnotes_and_endnotes() {
         );
         assert_eq!(foot.place, NotePlace::Page, "{name}");
         assert_eq!(foot.text, text, "{name}");
-        assert!(foot.reference.size.is_some(), "{name}'s marks are small");
+        // Its marks are small, a share of the text's size, which their
+        // style sets rather than a size of its own (review n10tc38g).
+        let reference = named(&document, doc::StyleKind::Character, "Note Reference");
+        assert_eq!(foot.reference_style, Some(reference), "{name}");
+        assert!(
+            (600..=700).contains(&foot.mark_size),
+            "{name}'s marks are small"
+        );
+        assert_eq!(foot.reference.size, None, "{name}");
         let end = sheet.endnotes();
+        assert_eq!(end.mark_size, foot.mark_size, "{name}");
         assert_eq!(end.place, NotePlace::Document, "{name}");
         assert_eq!(end.text, text, "{name}");
         assert_eq!(end.title, "Notes");
@@ -188,7 +197,78 @@ fn every_stylesheet_has_footnotes_and_endnotes() {
     assert_eq!(sheet.footnotes().id, None);
     assert_eq!(sheet.footnotes().text, None);
     assert_eq!(sheet.footnotes().reference, program.footnotes().reference);
+    assert_eq!(sheet.footnotes().reference_style, None);
+    assert_eq!(sheet.footnotes().mark_size, program.footnotes().mark_size);
     assert_eq!(sheet.endnotes().numbering, program.endnotes().numbering);
+}
+
+/// A note's mark is sized by the text it's in, the one value relative to
+/// another (project owner, 2026-11-09, review n10tc38g): its reference
+/// style's share, or one up its chain, or else the program's, whatever
+/// size the style sets itself; and only a character style sets it.
+#[test]
+fn a_marks_size_is_its_reference_styles_share() {
+    let program = StyleSheet::from_spec(&neutral());
+    assert_eq!(program.footnotes().mark_size, 650);
+    let mut spec = neutral();
+    fn reference(s: &mut SheetSpec) -> &mut story::sheet::StyleSpec {
+        s.character
+            .iter_mut()
+            .find(|c| c.name == "Note Reference")
+            .expect("Note Reference")
+    }
+    // Set up the chain, and a size of its own, which marks don't take.
+    let mut base = reference(&mut spec).clone();
+    base.name = "Small".to_string();
+    base.role = None;
+    base.mark_size = Some(500);
+    spec.character.push(base);
+    let r = reference(&mut spec);
+    r.mark_size = None;
+    r.based_on = Some("Small".to_string());
+    r.size = Some(text::units::Length::Pt(30.0));
+    let spec = SheetSpec::parse(&spec.write()).expect("it reads");
+    let document = story::new_document(&spec);
+    let sheet = StyleSheet::of(&document, &program);
+    assert_eq!(sheet.footnotes().mark_size, 500);
+    assert_eq!(sheet.endnotes().mark_size, 500);
+    // Said nowhere along it, the program's.
+    let mut unsaid = spec.clone();
+    for c in &mut unsaid.character {
+        c.mark_size = None;
+    }
+    let document = story::new_document(&unsaid);
+    assert_eq!(
+        StyleSheet::of(&document, &program).footnotes().mark_size,
+        650
+    );
+    assert_eq!(StyleSheet::from_spec(&unsaid).footnotes().mark_size, 1000);
+    // Written back as it reads.
+    assert_eq!(
+        SheetSpec::of(&story::new_document(&spec))
+            .unwrap()
+            .character,
+        spec.character
+    );
+    // Past its limits, or on what isn't a character style, it's refused.
+    for (what, change) in [
+        (
+            "too small",
+            (|s: &mut SheetSpec| s.character[0].mark_size = Some(249)) as fn(&mut SheetSpec),
+        ),
+        ("too large", |s| s.character[0].mark_size = Some(1001)),
+        ("a paragraph style", |s| {
+            s.paragraph[0].mark_size = Some(650)
+        }),
+        ("the defaults", |s| s.defaults.mark_size = Some(650)),
+    ] {
+        let mut bad = neutral();
+        change(&mut bad);
+        assert!(
+            matches!(SheetSpec::parse(&bad.write()), Err(SheetError::Invalid(_))),
+            "{what}"
+        );
+    }
 }
 
 /// A sheet's note series must number its notes in a numbering there is,

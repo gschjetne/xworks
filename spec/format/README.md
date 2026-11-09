@@ -148,7 +148,12 @@ has one.
   the length of the rule above a page's notes (`separator`, none if 0),
   the most of a page's body its notes may take (`most`, in thousandths),
   and the heading over notes gathered after a section or the document
-  (`title`).
+  (`title`). The character style it names for its marks, or one up that
+  style's chain, holds how large the marks are (`mark-size`), in
+  thousandths of the size of the text each mark is in, 250 to 1 000: the
+  one value relative to another (project owner, 2026-11-09, review
+  n10tc38g), which no other style reads. Where none says, the program's
+  sheet's is taken. It's a property, so schema 4 holds it as it was.
 - Lengths are in layout units, 914 400 to the inch, as everywhere.
 
 A **picture** is in a paragraph's text: the character U+FFFC, whose run

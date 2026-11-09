@@ -105,8 +105,10 @@
         (name: "Code", role: "code", face: "Code", size: Pt(9.5), ligatures: (standard: false, contextual: false)),
         (name: "Link", role: "link", colour: "Link"),
         (name: "Strikethrough", role: "strikethrough", strikethrough: true),
-        // A note's mark's number, small and raised (M3's W4).
-        (name: "Note Reference", role: "note-reference", size: Pt(7)),
+        // A note's mark's number, small and raised (M3's W4): 70% of the
+        // size of the text it's in, as LaTeX's footnote mark is
+        // (review n10tc38g).
+        (name: "Note Reference", role: "note-reference", mark_size: 700),
     ],
     // The note series (M3's W4). Notes numbered through the document, under a
     // rule.

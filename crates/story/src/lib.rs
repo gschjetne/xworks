@@ -141,6 +141,12 @@
 //!   section where its series says, by document and section so far; a
 //!   paragraph's place holds its marks' numbers, so its layout changes
 //!   only where they do (`tests/notes.rs`).
+//! - **A mark is sized by the text it's in:** its series' reference
+//!   style's mark size ([`keys::MARK_SIZE`]) times the size of its text,
+//!   whatever size the style itself sets, so a mark in a heading is
+//!   larger than one in the body; the one value relative to another
+//!   (project owner, 2026-11-09, review n10tc38g; `tests/notes.rs`,
+//!   `a_mark_is_sized_by_the_text_its_in`).
 //! - **Neutral** lays a story out as M2 did before documents held their
 //!   own styles (`tools/shot/tests/golden.rs`, every M2 scene's golden).
 //!
@@ -449,6 +455,14 @@ pub mod keys {
     pub const NOTE_PLACE: &str = "place";
     /// The character style of a note series' marks' numbers (a reference).
     pub const REFERENCE_STYLE: &str = "reference-style";
+    /// How large a note's mark is, in thousandths of the size of the text
+    /// it's in (a number), [`crate::styles::MARK_SIZES`]: 650 sets a mark
+    /// in 11-point text at 7.15 points, and one in a 20-point heading at
+    /// 13. Set on the character style a note series marks its notes'
+    /// numbers in ([`REFERENCE_STYLE`]), or one up its chain, and read
+    /// nowhere else: the one value sized relative to another, as a
+    /// superscript is (project owner, 2026-11-09, review n10tc38g).
+    pub const MARK_SIZE: &str = "mark-size";
     /// The paragraph style of a note series' notes' text (a reference).
     pub const TEXT_STYLE: &str = "text-style";
     /// How long the rule above a page's notes is (a number); none if 0.
@@ -843,7 +857,8 @@ pub struct Mark {
     /// The note it names.
     pub note: ObjectId,
     /// Its number, laid out in its series' reference style over the text
-    /// it's in.
+    /// it's in, at the series' share of that text's size
+    /// ([`NoteSeries::mark_size`]).
     pub number: text::Layout,
     /// How far its number's baseline is above its line's.
     pub rise: i64,
@@ -1306,8 +1321,9 @@ fn title(text: &str, level: u8, width: i64, sheet: &StyleSheet, fonts: &Fonts) -
 /// The notes' marks in `paragraph`'s text, at `place`, which numbers
 /// them, laid out: each its number as its series writes it, in its
 /// series' reference style over its run's, `spans` and `looks` giving
-/// each run's, raised a third of its run's size. A mark `place` doesn't
-/// number, as a paragraph laid out outside its story, shows `*`.
+/// each run's, its size the series' share of its run's, raised a third
+/// of its run's size. A mark `place` doesn't number, as a paragraph laid
+/// out outside its story, shows `*`.
 fn placed_marks(
     document: &Document,
     paragraph: &Paragraph,
@@ -1338,6 +1354,9 @@ fn placed_marks(
             let mut style = span.style.clone();
             let mut seen = *look;
             apply(&mut style, &mut seen, &series.reference);
+            // Sized by the text it's in, the one value that's relative
+            // (project owner, 2026-11-09, review n10tc38g).
+            style.size = (span.style.size * series.mark_size / 1000).max(1);
             let layout = text::layout(
                 fonts,
                 &text::Paragraph {
