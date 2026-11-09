@@ -148,6 +148,9 @@ fn untouched_footnotes_are_written_back_byte_for_byte() {
         "One[^1].\n[^1]: Duplicate first.\n[^1]: Duplicate second.\n",
         "- An item[^1]\n\n  [^1]: In the item.\n",
         "Crlf[^1].\r\n\r\n[^1]: Note.\r\n",
+        // Two lists a definition keeps apart (the fuzz target found it).
+        "1. One[^1]\n\n[^1]: Between two lists.\n\n1. Two\n",
+        "- One[^1]\n\n[^1]: Between.\n\n- Two\n",
     ] {
         let mut read = markdown_read(text);
         let document = read.document.clone();

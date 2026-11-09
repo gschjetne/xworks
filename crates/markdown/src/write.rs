@@ -796,8 +796,11 @@ impl<'a> Writer<'a> {
                         && s.first_of.is_empty()
                         && s.parent == top.id
                 })
-                // A list right after one of its bullet would join it.
-                && !(list_marker(c).is_some() && list_marker(c) == list_marker(before));
+                // A list right after one of its bullet would join it, but
+                // for a note's definition between them.
+                && !(list_marker(c).is_some()
+                    && list_marker(c) == list_marker(before)
+                    && !self.defined_between(before, c));
             if !fits {
                 break;
             }
@@ -1019,8 +1022,16 @@ impl<'a> Writer<'a> {
             // An indented code block only after what it was after: after a
             // list it would be the list's.
             Syntax::Code(None) if top.prev.map(|p| p.0) != src.prev => return None,
-            // A list after a list with its marker would join it.
-            Syntax::List { marker, .. } if top.after_list == Some(*marker) => return None,
+            // A list after a list with its marker would join it, but for a
+            // note's definition between them.
+            Syntax::List { marker, .. }
+                if top.after_list == Some(*marker)
+                    && !top
+                        .prev
+                        .is_some_and(|(prev, _)| self.defined_between(prev, id)) =>
+            {
+                return None;
+            }
             Syntax::Item { marker, .. } => {
                 // Its number, if its list counts and it's moved.
                 let want = self.marker_text(top);
@@ -1035,6 +1046,20 @@ impl<'a> Writer<'a> {
             _ => {}
         }
         Some(splices)
+    }
+
+    /// Whether the file's text between blocks `a` and `b` has a note's
+    /// definition that's written there, as it was or afresh.
+    fn defined_between(&self, a: ObjectId, b: ObjectId) -> bool {
+        let (Some(x), Some(y)) = (self.file.sources.get(&a), self.file.sources.get(&b)) else {
+            return false;
+        };
+        self.notes.iter().any(|(lines, note, what)| {
+            lines.start >= x.lines.end
+                && lines.end <= y.lines.start
+                && what.as_ref().is_none_or(|w| !w.is_empty())
+                && !self.emitted.contains(note)
+        })
     }
 
     /// The separator before `id`, which is to be written as the file had
