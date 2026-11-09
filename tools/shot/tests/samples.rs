@@ -23,6 +23,7 @@ fn the_samples_open_as_documents() {
             "Blocks of a story.xw",
             "Pictures in a story.xw",
             "On notes.xw",
+            "Notes at the foot of the page.xw",
             "The Shape of a Page (Neutral).xw",
             "The Shape of a Page (Book).xw",
             "The Shape of a Page (Literary).xw",

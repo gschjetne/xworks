@@ -71,6 +71,13 @@ pub fn write_samples(dir: &Path) -> anyhow::Result<(Vec<PathBuf>, Vec<PathBuf>)>
         story::build(&neutral(), &blocks),
         Vec::new(),
     ));
+    let blocks: Vec<story::BlockSpec> = ron::from_str(&spec("documents", "m3-notes-pages"))
+        .context("spec/documents/m3-notes-pages.ron")?;
+    documents.push((
+        "Notes at the foot of the page".to_string(),
+        story::build(&neutral(), &blocks),
+        Vec::new(),
+    ));
     let blocks: Vec<story::BlockSpec> = ron::from_str(&spec("documents", "m2-stylesheets"))
         .context("spec/documents/m2-stylesheets.ron")?;
     for (file, name) in SHEETS {

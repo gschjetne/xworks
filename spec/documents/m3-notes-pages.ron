@@ -1,0 +1,54 @@
+// M3's notes on pages (docs/ROADMAP.md, M3 stage W4): a short essay whose
+// footnotes go at the foot of the pages their marks fall on, one long
+// enough to go on at the next page's foot, and whose endnotes go after it
+// under the Endnotes series' title, as story::build reads it. shot draws
+// its pages (`notes-pages`).
+//
+// Noted(style, runs, notes): a paragraph whose U+FFFC characters, but a
+// picture's, are notes' marks, each taking the next note's blocks; a run
+// whose `series` is "endnotes" marks an endnote.
+[
+    Paragraph("Heading 1", [("Notes at the foot of the page", {})]),
+    Noted("Body", [
+        ("A footnote belongs to the page its mark falls on. The reader's eye drops from the mark to the foot of the page and comes back to the line it left, without turning a leaf, which is why books of scholarship have set them there since the printers of the sixteenth century put their glosses in the margins and then at the foot", {}),
+        ("\u{fffc}", {}),
+        (". A word processor that pours its text into pages has to keep that promise however the text moves.", {}),
+    ], [
+        [Paragraph("Note Text", [("The Chicago Manual of Style still prefers footnotes to endnotes where readers will want them as they read.", {})])],
+    ]),
+    Paragraph("Body", [("xWorks pours a story's lines and its footnotes together, in one pass from the first page to the last. Each line carries the notes whose marks it holds; a line goes on a page only if its notes go there too, under a short rule at the foot of the page, and the text above them makes room. Where a note doesn't fit, the line that holds its mark moves to the next page with it, as a heading does with the paragraph it keeps with.", {})]),
+    Paragraph("Heading 2", [("How much of a page notes may take", {})]),
+    Noted("Body", [
+        ("A series of notes says how much of a page its notes may take", {}),
+        ("\u{fffc}", {}),
+        (". In the stylesheets that come with xWorks it's two thirds: a page with a long note on it still shows a third of its text, so the argument doesn't vanish under its apparatus. A line whose notes would take more than that moves to the next page, or its last note is split there.", {}),
+    ], [
+        [Paragraph("Note Text", [("The most is in thousandths of the page's body, so a sheet can set any share it likes.", {})])],
+    ]),
+    Paragraph("Body", [("Pouring pages from the first to the last takes time in the length of the document, and a keystroke on page four hundred shouldn't wait for the three hundred and ninety-nine pages before it. So each page keeps the state its pouring started in: where its first line is, how its lines were set, and the notes it carries on from the page before. An edit pours again from the page it can first reach, and stops at the first page after it that starts as a page did before; from there on, the pages are what they were.", {})]),
+    Paragraph("Body", [("That's only right if pouring a page depends on nothing else, and the tests check it the hard way: over thousands of random documents, with notes and breaks and pages of different widths, pouring taken up after an edit gives exactly the pages pouring afresh gives.", {})]),
+    Noted("Body", [
+        ("A note longer than the room left on its mark's page is split rather than moved: at least a line of it stays on the page its mark is on, which then ends, and the rest goes on first at the foot of the next page, before that page's own notes, as TeX and Word set them. The text above makes room for both", {}),
+        ("\u{fffc}", {}),
+        (".", {}),
+    ], [
+        [
+            Paragraph("Note Text", [("A note may be long. Some authors write their second book in the footnotes of their first, and a document must carry them as faithfully as its text: a note's paragraphs, its lists and its quotations are laid out as the story's are, in the note's own style, which is smaller than the body's, and they break between lines as paragraphs do, never in the middle of one.", {})]),
+            Paragraph("Note Text", [("When a note goes on to the next page, its lines there come first at the foot, above the notes whose marks are on that page, so that a reader who turns the leaf finds the rest of the note where the eye goes. A page whose note goes on ends there: nothing more is set on it that would bring a note of its own.", {})]),
+            Paragraph("Note Text", [("However long the note is, its lines are each placed once, in order, and every page still holds some of the story, unless a note is so long that it takes the most of a page its series allows, page after page, before the story goes on.", {})]),
+            Paragraph("Note Text", [("A line of text moved to the next page to stay with its note takes the note along, and so does a heading kept with the paragraph after it: what keeps together keeps its notes together too. The page it leaves ends a little short, as a page before a heading does.", {})]),
+            Paragraph("Note Text", [("None of this is stored. The pages are poured again whenever the text changes, from the page the change can first reach, and what a reader sees is always what pouring the whole document afresh would give, the notes numbered where their marks are read and set where their lines land.", {})]),
+        ],
+    ]),
+    Noted("Body", [
+        ("Endnotes are numbered on their own and go after the document, or after their section, under a heading of their series", {}),
+        ("\u{fffc}", {"series": Text("endnotes")}),
+        (". They're edited where they stand, as footnotes are at the foot of their pages", {}),
+        ("\u{fffc}", {"series": Text("endnotes")}),
+        (".", {}),
+    ], [
+        [Paragraph("Note Text", [("In Neutral they take small Roman numerals, so that the two kinds are told apart.", {})])],
+        [Paragraph("Note Text", [("In a draft, both kinds open as insets under their paragraphs instead.", {})])],
+    ]),
+    Paragraph("Body", [("The marks in the text are small and raised, set in the series' Note Reference style, and a note's number hangs before its first line, as a numbered list's numbers do. A paragraph's marks are numbered where they're read, never stored, so a note put in early renumbers every note after it, and the paragraphs whose numbers changed are laid out again.", {})]),
+]

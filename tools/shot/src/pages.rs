@@ -275,6 +275,23 @@ pub(crate) fn sheet(pages: &[Page]) -> Page {
     out
 }
 
+/// The notes sample for pages (`spec/documents/m3-notes-pages.ron`) in
+/// Neutral, in its automatic pages: footnotes at the foot of the pages
+/// their marks fall on, one going on at the next page's foot, and the
+/// endnotes after the text under their title (M3's W4).
+pub(crate) fn notes_pages() -> canvas::Pages {
+    let blocks: Vec<story::BlockSpec> =
+        ron::from_str(&spec("documents", "m3-notes-pages")).expect("a document");
+    let document = story::build(&neutral(), &blocks);
+    let sheet = story::StyleSheet::of(&document, &story::StyleSheet::from_spec(&neutral()));
+    canvas::automatic(&document, &sheet, fonts())
+}
+
+/// The notes sample's pages side by side on a grey sheet.
+pub(crate) fn notes_sheet() -> Page {
+    sheet(&notes_pages().pages)
+}
+
 /// The sample document (`spec/documents/m1-sample.ron`) in M1's styles,
 /// in automatic pages.
 pub fn document_pages() -> canvas::Pages {

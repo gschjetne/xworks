@@ -414,6 +414,13 @@ pub fn scenes() -> &'static [Scene] {
             pages: None,
         },
         Scene {
+            name: "notes-pages",
+            description: "notes on pages in Neutral (M3's W4): footnotes at the foot of the pages their marks fall on, under a short rule, a long one going on first at the next page's foot, and the endnotes after the text under their title, in small Roman numerals, at 48 pixels per inch",
+            ppi: 48.0,
+            page: pages::notes_sheet,
+            pages: Some(pages::notes_pages),
+        },
+        Scene {
             name: "typeset",
             description: "text set well: one text ragged and justified, hyphenated and justified paragraphs in six languages, Japanese and Hebrew justified, and tab stops, at 144 pixels per inch",
             ppi: 144.0,
