@@ -1,0 +1,7 @@
+// An approved golden image (spec/golden/README.md), written by `shot --approve`.
+Golden(
+    name: "chrome-style-pages",
+    size: (1280, 800),
+    sha256: "f70b3e1ad276d00d6fcc61c9476f5b2c5a6be62981b30772c6415dd7b3d24b17",
+    approved_by: "Grim Schjetne",
+)

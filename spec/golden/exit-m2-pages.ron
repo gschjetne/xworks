@@ -2,6 +2,6 @@
 Golden(
     name: "exit-m2-pages",
     size: (1005, 586),
-    sha256: "39c26498c557f12464ebb16fdfdc7401ad53b9093ee6aae49a831669d52edbb7",
+    sha256: "c4f209ea74be9e5be0429c83af8c2de2427aabb2bc37f62a9da881574e5144a8",
     approved_by: "Grim Schjetne",
 )

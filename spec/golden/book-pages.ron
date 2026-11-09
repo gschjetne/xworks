@@ -1,0 +1,7 @@
+// An approved golden image (spec/golden/README.md), written by `shot --approve`.
+Golden(
+    name: "book-pages",
+    size: (1471, 860),
+    sha256: "b720b050f570b6e21ded600cdc24c618d5b1baf03b1e4cf0054f2c03220c26f6",
+    approved_by: "Grim Schjetne",
+)

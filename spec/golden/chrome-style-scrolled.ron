@@ -2,6 +2,6 @@
 Golden(
     name: "chrome-style-scrolled",
     size: (1280, 800),
-    sha256: "6e237864301f93aa8ab41338fddd908642937c11f17b1d19123a58dfb884548c",
+    sha256: "85810be2a33461e36c342812bc76a3adcdb5233df7e2b8b47135c3e88c184288",
     approved_by: "Grim Schjetne",
 )

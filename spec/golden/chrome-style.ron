@@ -2,6 +2,6 @@
 Golden(
     name: "chrome-style",
     size: (1280, 800),
-    sha256: "b99800f99b326acb01178f168a4a52d286c25a00782fdc863c18461464c0b461",
+    sha256: "ea8e068e6135687264a797784a65bdb314a54c55e3275fa90b4e3a6208ed709f",
     approved_by: "Grim Schjetne",
 )

@@ -1,0 +1,7 @@
+// An approved golden image (spec/golden/README.md), written by `shot --approve`.
+Golden(
+    name: "draft-breaks",
+    size: (1280, 800),
+    sha256: "a947f0ee26b2bea1a6b0f38027a3545317b99df381ca7eed02e13da8775010a6",
+    approved_by: "Grim Schjetne",
+)

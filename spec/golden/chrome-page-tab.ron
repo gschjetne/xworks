@@ -1,0 +1,7 @@
+// An approved golden image (spec/golden/README.md), written by `shot --approve`.
+Golden(
+    name: "chrome-page-tab",
+    size: (1280, 800),
+    sha256: "6939edf6d789e68a9457056e9a4b292f3416be03d25dd671832a0eecc54973b5",
+    approved_by: "Grim Schjetne",
+)

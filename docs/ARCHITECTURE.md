@@ -1089,7 +1089,8 @@ owner's review; ★ marks those that need the owner's decision.
   with none shown, gives the page most pages have. A paragraph style's
   screen has its page break, its page style and restart shown once it
   starts a page.
-- **The stylesheets:** ★ Book and Literary change, as W1's list says what
+- **The stylesheets** (settled, project owner, 2026-11-09, review
+  aaefve79): Book and Literary change, as W1's list says what
   W2 can build of them; Neutral, Modern, Technical and Manuscript keep
   their one page style and their versions, as what W1 listed for them is
   numbers and running heads, W3's. Neutral's First page, without its
