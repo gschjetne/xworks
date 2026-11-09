@@ -1261,6 +1261,20 @@ settled; ★ marks those that need the owner's decision.
   update 1.4 ms rather than 3.9 and 3.7. Opening it takes 101 to 107 ms,
   as before within noise (98 to 102), scrolling 8.0 ms, under WSL with
   render-cpu, run in turn twice.
+- **A keystroke in a Markdown file is written for what it changed:** with
+  W4 the budgets' Markdown keystroke took 10 to 11 ms rather than W2's 6,
+  in a file without a footnote, as the writer worked out the notes'
+  labels over the whole story for every keystroke, walked it again for
+  definitions left to write at the end, and folded labels slowly, and
+  pouring kept a list for each block it never needed (callgrind). The
+  labels last written are now kept while only paragraphs' text changes,
+  not their marks, with the notes' order; and text read back is looked
+  through for its references, not searched for every note's label. A
+  test counts that work rather than timing it: in a story of 200 notes, a
+  keystroke reads one block back, labels no note, and looks up only the
+  labels its text refers to. The keystroke takes 4.3 and 4.5 ms (median)
+  rather than 10.1 and 10.1, its update 3.6 and 3.8 ms rather than 9.4
+  and 9.3, under WSL with render-cpu, run in turn twice.
 - **Notes are tagged as notes:** a note's blocks are a Note after the
   block its mark is in, its number its label, as PDF/UA asks of
   footnotes and endnotes; endnotes' title is a heading.
