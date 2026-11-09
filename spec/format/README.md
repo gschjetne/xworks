@@ -89,11 +89,33 @@ has one.
   `page` …) what another sheet's style matches it by.
 - A value naming another object is a **reference** (`doc::Value::Ref`): a
   paragraph's `style`, a run's `char-style`, or a style's `font`, `color`
-  or `tabs` naming a part, whose value it then takes. A reference to
-  nothing, or to an object of the wrong kind, is as if unset.
-- A page style holds `page-width`, `page-height` and `margin-top`,
-  `margin-bottom`, `margin-left` and `margin-right`; the document is laid
-  out on the stylesheet's first.
+  or `tabs` naming a part, whose value it then takes; or a page style
+  named as the page style that follows another (`next-page`) or the one a
+  break starts (`page-break-style`). A reference to nothing, or to an
+  object of the wrong kind, is as if unset.
+- A **page style** (M3's W2, review dkvf0b3a) holds `page-width`,
+  `page-height` and `margin-top`, `margin-bottom`, `margin-left` and
+  `margin-right`, each taken, where it sets none, from the page style it's
+  based on, which must give it a whole page; `mirrored` (on or off), on
+  for left-hand pages, the even-numbered, to have its margins the other
+  way round, `margin-left` then the inside one; `page-numbers`, how its
+  pages are numbered, "1", "i", "I", "a" or "A", "1" if unset; and
+  `next-page`, the page style the page after one of its pages takes, its
+  own, never its base's, itself if unset. The document's first page takes
+  the stylesheet's first page style; each page after takes the one the
+  page before names, unless a break names another. A sheet's page styles
+  may number several, each with its own `role` (`page` for the pages most
+  of a document is on, `first-page`, `front-matter`, `chapter-opening`);
+  before W2 a sheet had one, of the role `page`.
+- A paragraph, or a paragraph style, may hold a **page break**:
+  `page-break`, "page" for the next page, "right" or "left" for the next
+  on that side, a blank page put in where its number would put it on the
+  other, or "none"; `page-break-style`, the page style that page takes, a
+  reference; and `page-break-number`, the number it takes, 1 to 9 999, or
+  0 to go on numbering. A paragraph's own value goes over its style's,
+  key by key; where neither says, a paragraph starts no page. A table's
+  cell starts none. These are properties only: schema 3 holds them as it
+  is.
 - Lengths are in layout units, 914 400 to the inch, as everywhere.
 
 A **picture** is in a paragraph's text: the character U+FFFC, whose run

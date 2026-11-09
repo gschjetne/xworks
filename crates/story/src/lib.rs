@@ -28,7 +28,16 @@
 //!   over them.
 //! - [`lay_out`], [`lay_out_paragraph_with`] and [`lay_out_at`]: a
 //!   document's story's paragraphs laid out at their places, aligned and
-//!   hyphenated as their styles and properties say, with their tab stops.
+//!   hyphenated as their styles and properties say, with their tab stops;
+//!   [`lay_out_from`] and [`ParagraphLayout::splice`], a paragraph set
+//!   again from one of its lines at another width, as a page of that
+//!   width does where the paragraph crosses onto it (M3's W2).
+//! - Page styles (M3's W2): [`StyleSheet::pages`], every page style of a
+//!   sheet resolved along its chain, each with its size, margins, sides
+//!   ([`PageStyle::mirrored`]), numbering and the one that follows it; and
+//!   page breaks ([`page_break`], [`PageBreak`]), a paragraph's own over
+//!   its style's, key by key: the page it starts, on which side, in what
+//!   page style and from what number.
 //! - Pictures are in paragraphs' text, as Markdown's `![alt](src)` is:
 //!   each an [`OBJECT`] character whose run names the picture
 //!   ([`keys::PICTURE`]), its alternative text and the size it's placed
@@ -56,6 +65,19 @@
 //!   it moves others in the tree or changes the stylesheet (`tests/story.rs`,
 //!   `editing_a_paragraph_leaves_the_others_layouts`; `app`'s
 //!   `tests/sessions.rs`, `layout_kept_through_edits_is_layout_made_afresh`).
+//!   Its place holds the width of the body it's in ([`Place::body`]), so a
+//!   layout kept for a place is kept for the width it was set at; set
+//!   again from a line at another width, its lines still cover its text
+//!   and stack (`tests/pages.rs`,
+//!   `a_paragraph_set_again_at_another_width_is_spliced_whole`). Which
+//!   widths a paragraph falls on is `canvas`'s.
+//! - **Page styles chain and breaks resolve:** every page style of a sheet
+//!   that gives a whole page along its chain is among its pages, followed
+//!   by the one it names or itself; a paragraph's own break goes over its
+//!   style's, and "none" of its own starts none; a table's cell starts
+//!   none; a stylesheet file holds every page style and writes back as
+//!   itself, and one from before chains reads as one of the role "page"
+//!   (`tests/pages.rs`).
 //! - **Every value resolves:** a property that's unset, or set to a value
 //!   of the wrong kind or past its limits, takes its style's; a style
 //!   that isn't in the sheet is the default one; a value the sheet lacks

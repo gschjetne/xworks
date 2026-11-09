@@ -267,17 +267,22 @@ target.
 - **`testkit`** (F7): images, golden hashes the same on every platform,
   and the workspace's files for tests and tools.
 - **`story`** (S1): the story substrate: what `doc`'s properties mean, the
-  stylesheet resolved along its chains, the tree's reading order, and
+  stylesheet resolved along its chains, its page styles each followed by
+  the next, a paragraph's page break, the tree's reading order, and
   paragraphs laid out at their places. Every value resolves: unset, of
   the wrong kind or past its limits, a property takes its style's; a
-  paragraph's layout depends only on it, its style and its place; and
-  stylesheet files are refused, never trusted. Merging and updating
-  sheets are operations, undone whole.
-- **`canvas`** (S2): automatic pages. Every line is placed once, in
-  order; a page breaks by the rules of orphans, widows and keeping with
-  what follows; and where a page breaks depends only on what's before it,
-  so an edit leaves the pages before it. Masters, frames and floats come
-  with Write (T1).
+  paragraph's layout depends only on it, its style and its place, whose
+  width it's set at; and stylesheet files are refused, never trusted.
+  Merging and updating sheets are operations, undone whole.
+- **`canvas`** (S2): automatic pages in a chain of page styles, which
+  breaks start. Every line is placed once, in order, set for its page's
+  width; a page breaks by the rules of orphans, widows and keeping with
+  what follows, never across a break; each page takes its style and
+  number from the chain and the breaks, its side by its number; and where
+  a page breaks depends only on what's before it, so an edit leaves the
+  pages before it. A paragraph crossing onto a page of another width is
+  set again there, so its layout depends on the widths of the pages it
+  falls on. Masters, frames and floats come with Write (T1).
 - **`markdown`** (S1): Markdown files as themselves. A file untouched is
   written back byte for byte, an edit changes only what it edited, what's
   written reads back as the same story, and what Markdown can't hold is
@@ -959,6 +964,145 @@ breaks still depends only on what's before it.
 - **A formula in text names a table's cells as a sheet does:** a column
   by its header (`SUM(Amount)`), a crossing (`Amount:Rent`), positions
   (`B3`, `B2..B5`), and another table by name (`Expenses::Amount`).
+
+**What M3's W2 built** (page styles, breaks and numbers; its plan settled
+in review dkvf0b3a). The choices below are the stage's own, open to the
+owner's review; ★ marks those that need the owner's decision.
+
+- **Properties only; schema 3 stays.** A page style holds `next-page`
+  (a reference, its own, never its base's, itself if unset),
+  `page-numbers` ("1", "i", "I", "a" or "A") and `mirrored` (on or off),
+  besides its size and margins; a paragraph or a paragraph style holds
+  `page-break` ("page", "right", "left" or "none"), `page-break-style`
+  (a reference) and `page-break-number` (1 to 9 999, or 0 to go on),
+  documented in `spec/format/README.md`. A sheet whose page style can't
+  give a whole page along its chain leaves it out of its pages, as
+  before. Every page style has a role of its own (`page` for the pages
+  most of a document is on, `first-page`, `front-matter`,
+  `chapter-opening`), and stylesheet files hold them all as `pages`, each
+  with its base and the one that follows it; a file from before chains,
+  with one as `page`, reads as one of the role `page`, and Keep as My Own
+  writes every one.
+- **The first page takes the sheet's first page style,** in the sheet's
+  order; each page after takes the one the page before names, unless a
+  break names another. Replace Stylesheet keeps the document's own order,
+  so a document given Book starts in the page style that matched its
+  own, Chapter pages, not in Book's Title page; a new Book document starts
+  in its Title page.
+- **A paragraph's own break goes over its style's, key by key:** a
+  heading in Book takes its side and page style from Heading 1 and may
+  restart the numbers itself. "none" of its own starts no page, whatever
+  its style says. A table's cell starts none. Clear Formatting, a style
+  applied and Redefine Style leave a paragraph's own break, as its
+  language; Enter, and the splits a list item, a rule or a paste make,
+  don't pass it on to the new paragraph, which it stays before.
+- **Ctrl+Enter** (Insert, Page Break) splits the paragraph and the new
+  one starts the next page, a break of its own; at a paragraph's start it
+  makes that paragraph start one, with no empty paragraph left behind,
+  unless it starts one already. In a table's cell it does nothing and
+  says why. Backspace at the start of a paragraph that starts a page of
+  its own takes the break away, the whole of its own, first. In a
+  Markdown file it asks (`markdown::What::PageBreak`).
+- ★ **Restarts are 1 to 9 999:** 0 is "go on", as a style's own over its
+  base's needs a value that says so, so no page is numbered 0. Word's
+  habit of numbering a cover 0, so the next page is 1, is done here by a
+  restart on the first page after the cover.
+- **Sides go by number** (settled): a start that wants a side its number
+  doesn't give it has a blank page before it, which takes the style the
+  chain gives the page before and the number the start would have had;
+  the start takes the next. So a restart at 2 on a right-hand start is a
+  blank page 2 and the start on 3. ★ By number, a chapter restarting at 1
+  after front matter ending on an odd page starts on another right-hand
+  page, with none between, as Word does; LaTeX's `\mainmatter` puts in a
+  blank page under the old numbers first, as a printed book wants. The
+  short book `book-pages` shows has four pages of front matter, so its
+  first chapter falls right either way.
+- **Pagination** (`canvas::paginate`) takes a chain of frames, each page
+  style's body and the one that follows it. A block whose paragraph
+  starts a page ends the page before; one at a page's top already makes
+  that page the one it starts. A block that keeps with the next never
+  keeps with one that starts a page. Each page records its style, its
+  number, whether it's blank, and where its pouring started
+  (`canvas::Start`: the block, its first line, and how the block's lines
+  were set before it), for W4 to resume from. The draft pours into one
+  column, its breaks starting nothing.
+- **A paragraph crossing onto a page of another width** (settled) is set
+  again from that page's first line: `text`'s `Setting::from` lays a
+  paragraph's lines out from the start of one of its lines, and
+  `Layout::splice` puts them after the lines kept. A block starting on a
+  page of another width is set there whole. The story is laid out first
+  at the width of the page style its chain settles in from the first
+  (`StyleSheet::settled_page`), so a document whose first page differs
+  sets again only what falls on it. What's set again is kept by the unit
+  and the widths it's set at (`canvas::Setter`), for the pour that asked,
+  and put back to the story's width before the next, so a layout kept
+  across edits is always one for the width it's kept for, its place
+  holding that width (`story::Place::body`). Not done: a rule across the
+  text and a code block's tint keep the width of the body their paragraph
+  was first laid out for, as a block on a page of another width is rare
+  and none of the sheets that come with xWorks has one.
+- **One pipeline:** the window, printing from the draft and
+  `canvas::automatic` all pour through `canvas::pour`.
+- **The window** draws each page its own size, its body mirrored on a
+  left-hand page where its style says; its geometry, the ruler (over the
+  caret's page), the pointer and a picture's size placed (the caret
+  page's body; in a draft, the settled page's) take each page's own. A
+  click on a page with no text, as a blank page, goes to the start of the
+  next page's text.
+- **The draft marks a break** with a hairline across the column broken by
+  its label in the interface's face, "Right-hand page · Chapter opening ·
+  from 1": the side, the page style if it names one, and the restart, in
+  that style's numbers. The draft leaves room for it above the paragraph,
+  twice the gap between pages.
+- ★ **The status bar** says "Page 14 of 230", the page's number as
+  printed and the number of the last page before the numbers next
+  restart, for pages numbered in figures, and "Page xii" alone for those
+  in Roman numerals or letters, as the plan's examples have it. A
+  document that never restarts reads as it did, "Page 3 of 12".
+- **PDF page labels:** every page is labelled with its number as
+  printed, in PDF's own numbering where that writes the same, and as its
+  text otherwise, as for letters past z and Roman numerals past 3999,
+  which xWorks writes in figures; and where krilla 0.8.2 would take a
+  page numbered one less than the page before as that run going on.
+- ★ **The Page tab** edits the page style of the page the caret is on, or
+  another chosen from its list, which it keeps, with a button back to the
+  caret's page's; in a draft, the one most pages take. Above it, the
+  caret's paragraph's break: whether it starts a page and which, in what
+  page style ("Next style" for the chain's), whether the numbers go on or
+  restart and from what; and, where the break is its own, "this
+  paragraph's" with a button to take its style's. Below, the page style's
+  size, sides ("Alike" or "Mirrored", whose margins then read Inside and
+  Outside), numbers and the style that follows it ("Then"), and its
+  margins. Editing the first page's style changes only the pages that
+  take it, as in Writer; the list says which style it is.
+- **The Style tab** lists page styles as a kind beside the others: a page
+  style's name, its base, the style that follows it, what starts pages in
+  it ("Heading 1", "the first page"), and each value with where it comes
+  from along its chain. A new page style is based on the one shown, or,
+  with none shown, gives the page most pages have. A paragraph style's
+  screen has its page break, its page style and restart shown once it
+  starts a page.
+- **The stylesheets:** ★ Book and Literary change, as W1's list says what
+  W2 can build of them; Neutral, Modern, Technical and Manuscript keep
+  their one page style and their versions, as what W1 listed for them is
+  numbers and running heads, W3's. Neutral's First page, without its
+  footer, would only make the Page tab edit the first page alone on page
+  1, so it waits for W3.
+  - Book 3: a Title page (a third of the way down, numbered i), Front
+    matter (Roman numerals, following itself), Chapter opening (lower)
+    and Chapter pages (figures), all A5 and one width, each based on
+    Chapter pages, which are two-sided, 19 mm inside and 15 outside.
+    Heading 1 starts a right-hand Chapter opening; a Title style sets a
+    title page's title.
+  - Literary 3: two-sided A4, 39 mm inside and 33 outside, and Heading 1
+    starting the next page, a Chapter opening a quarter of the way down.
+  - Their versions 2 are kept; updating a Book 2 document takes the
+    chain three-way, its own page style matched by role to Chapter pages.
+- **Pasting** brings nothing a matched style's own values name: Book's
+  Heading 1 pasted into a Neutral document brought Book's Chapter opening
+  along, which nothing there used.
+- **Measured** (under WSL, render-cpu, the median, before and after, the
+  machine busy with other builds between): see the stage's report.
 
 **What M2's stage 9 built** (a document's own styles). The choices below
 are the stage's own, open to the owner's review unless marked settled.
