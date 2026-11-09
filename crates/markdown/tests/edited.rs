@@ -104,26 +104,47 @@ fn paragraph(document: &doc::Document, start: &str) -> doc::ObjectId {
         .expect("the paragraph")
 }
 
-/// A note deleted whose label a paragraph written afresh repeats, kept as
-/// written: that paragraph is written afresh again, as what it reads back
-/// as changed with the note, here refused, as a fresh writer refuses it.
+/// What a paragraph was written with besides itself changed since: it's
+/// written afresh. A new note inserted before another new one, which then
+/// takes the next number, has the paragraph of the other's mark, as it
+/// was, written with that number. And a note deleted whose repeat, kept
+/// as written, was typed in keeps its definition, and nothing is refused.
 #[test]
-fn a_note_deleted_has_its_label_repeated_written_afresh() {
+fn what_a_paragraph_was_written_with_changed() {
     let (objects, _) = neutral();
     let settings = Settings {
         sheet: objects,
         language: None,
         sizes: &|_| None,
     };
-    let read =
-        markdown::read(b"# One[^2]\n\n- Two[^2]\n\n[^2]: Note.\n", &settings).expect("it reads");
+    let text: &[u8] = b"One.\n\nTwo.\n\n# Four[^1]\n\n- Five[^1]\n\n[^1]: Kept.\n";
+    let read = markdown::read(text, &settings).expect("it reads");
     let mut file = read.file.clone();
     let mut document = read.document.clone();
-    let two = paragraph(&document, "Two");
-    let end = document.paragraph(two).expect("a paragraph").len();
+    let mut note = |document: &mut doc::Document, start: &str| {
+        let p = paragraph(document, start);
+        let op = story::note_op(document, p, 3, doc::Props::new(), None, None, start);
+        document.apply(&op).expect("a new note");
+        both(&mut file, &read.file, document)
+    };
+    let [written, afresh] = note(&mut document, "Two");
+    assert_eq!(written, afresh);
+    assert!(
+        written.as_ref().is_ok_and(|w| w.contains("Two[^2].")),
+        "{written:?}"
+    );
+    let [written, afresh] = note(&mut document, "One");
+    assert_eq!(written, afresh);
+    let written = written.expect("it writes");
+    assert!(
+        written.contains("One[^2].") && written.contains("Two[^3]."),
+        "{written:?}"
+    );
+    let five = paragraph(&document, "Five");
+    let end = document.paragraph(five).expect("a paragraph").len();
     document
         .apply(&doc::Op::InsertText {
-            paragraph: two,
+            paragraph: five,
             offset: end,
             text: "x".into(),
             runs: vec![doc::Run::new(1, doc::Props::new())],
@@ -131,16 +152,21 @@ fn a_note_deleted_has_its_label_repeated_written_afresh() {
         .expect("it types");
     let [written, afresh] = both(&mut file, &read.file, &document);
     assert_eq!(written, afresh);
-    let one = paragraph(&document, "One");
+    let four = paragraph(&document, "Four");
     document
         .apply(&doc::Op::DeleteText {
-            paragraph: one,
-            offset: 3,
+            paragraph: four,
+            offset: 4,
             len: 1,
         })
         .expect("the mark and its note go");
     let [written, afresh] = both(&mut file, &read.file, &document);
     assert_eq!(written, afresh);
+    let written = written.expect("nothing refused");
+    assert!(
+        written.ends_with("# Four\n\n- Five[^1]x\n\n[^1]: Kept.\n\n[^2]: One\n\n[^3]: Two\n"),
+        "{written:?}"
+    );
 }
 
 /// A number typed into text kept as written, a definition nothing refers
@@ -190,7 +216,8 @@ proptest! {
     /// Each edit written through one file, as typing writes it, is written
     /// as a fresh writer writes it, or refused alike. An edit whose first
     /// byte has its top bit set isn't written before the next, as edits
-    /// made at once aren't.
+    /// made at once aren't. And a note deleted, by its mark, never has a
+    /// story written before refused: its repeats keep its definition.
     #[test]
     fn edits_written_through_one_file_are_written_as_afresh(
         text in file(),
@@ -204,10 +231,15 @@ proptest! {
         let mut document = read.document.clone();
         let mut done = Vec::new();
         for (n, edit) in edits.iter().enumerate() {
+            let before = document.clone();
             let Some(what) = edits::apply(&mut document, *edit) else {
                 continue;
             };
             done.push(what);
+            if what == edits::NOTE_DELETED && fresh.clone().write(&before, sheet).is_ok() {
+                let after = fresh.clone().write(&document, sheet);
+                prop_assert!(after.is_ok(), "{:?} edited by {:?}: {:?}", text, done, after);
+            }
             if edit[0] & 0x80 != 0 && n + 1 < edits.len() {
                 continue;
             }

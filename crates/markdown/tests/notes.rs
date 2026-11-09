@@ -310,6 +310,97 @@ fn notes_deleted_and_added() {
     assert_eq!(shape(&again.document, &sheet()), shape(&document, &sheet()));
 }
 
+/// A note deleted whose label another reference still uses, a repeat kept
+/// as written, is one reference deleted, not the footnote (W4's
+/// coordinator, 2026-11-09, for the owner's review): its definition
+/// stays, byte for byte where it was, which the repeat, read again,
+/// refers to, and nothing is asked. Typed in, the repeat's paragraph is written afresh, still
+/// naming it; undone, the file is as it was. Text deleted that holds the
+/// mark keeps the definition alike; once no repeat uses it, it goes.
+#[test]
+fn a_note_deleted_keeps_its_definition_while_a_repeat_uses_it() {
+    let text = "# One[^2]\n\n- Two[^2]\n\n[^2]: Note.\n";
+    let mut read = markdown_read(text);
+    let mut document = read.document.clone();
+    let (one, _) = paragraph_with(&document, "One");
+    let mut undo = document
+        .apply(&Op::DeleteText {
+            paragraph: one,
+            offset: 3,
+            len: 1,
+        })
+        .unwrap();
+    assert!(notes(&document).is_empty());
+    let written = write(&mut read, &document).unwrap();
+    assert_eq!(written, "# One\n\n- Two[^2]\n\n[^2]: Note.\n");
+    let again = markdown_read(&written);
+    assert_eq!(
+        notes(&again.document),
+        [("2".to_string(), vec!["Note.".to_string()])]
+    );
+    let (two, _) = paragraph_with(&document, "Two");
+    let typed = document
+        .apply(&Op::InsertText {
+            paragraph: two,
+            offset: 3,
+            text: " more".into(),
+            runs: vec![Run::new(5, Props::new())],
+        })
+        .unwrap();
+    assert_eq!(
+        write(&mut read, &document).unwrap(),
+        "# One\n\n- Two more[^2]\n\n[^2]: Note.\n"
+    );
+    undo.splice(0..0, typed);
+    document.apply_all(&undo).unwrap();
+    assert_eq!(write(&mut read, &document).unwrap(), text);
+    // Text holding the mark deleted.
+    let text = "Before[^2] after.\n\n- Two[^2]\n\n[^2]: Note.\n";
+    let mut read = markdown_read(text);
+    let mut document = read.document.clone();
+    let (before, _) = paragraph_with(&document, "Before");
+    document
+        .apply(&Op::DeleteText {
+            paragraph: before,
+            offset: 5,
+            len: 4,
+        })
+        .unwrap();
+    assert_eq!(
+        write(&mut read, &document).unwrap(),
+        "Beforfter.\n\n- Two[^2]\n\n[^2]: Note.\n"
+    );
+    // Repeats side by side, one run kept as written, whose labels are
+    // each found (the property test found it).
+    let text = "One[^2][^2][^2].\n\n[^2]: Note.\n";
+    let mut read2 = markdown_read(text);
+    let mut doc2 = read2.document.clone();
+    let (one, _) = paragraph_with(&doc2, "One");
+    doc2.apply(&Op::DeleteText {
+        paragraph: one,
+        offset: 3,
+        len: 1,
+    })
+    .unwrap();
+    assert_eq!(
+        write(&mut read2, &doc2).unwrap(),
+        "One[^2][^2].\n\n[^2]: Note.\n"
+    );
+    // The repeat deleted too: nothing uses the definition, which goes.
+    let (two, _) = paragraph_with(&document, "Two");
+    document
+        .apply(&Op::DeleteText {
+            paragraph: two,
+            offset: 3,
+            len: 4,
+        })
+        .unwrap();
+    assert_eq!(
+        write(&mut read, &document).unwrap(),
+        "Beforfter.\n\n- Two\n"
+    );
+}
+
 /// Markdown can't hold an endnote, nor a note's property it hasn't, and
 /// asks rather than lose it.
 #[test]

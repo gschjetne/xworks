@@ -10,7 +10,7 @@
 //! written so only where every container around it is too, as it was.
 
 use std::cell::Cell;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt;
 use std::ops::Range;
 use std::sync::Arc;
@@ -203,6 +203,8 @@ pub(crate) struct Cache {
     pub labels: Arc<Labels>,
     /// The definitions text it read back could name.
     pub definitions: Vec<(Option<String>, String)>,
+    /// The definitions of notes gone it kept for their repeats.
+    pub kept_notes: KeptNotes,
     /// The work it did.
     #[cfg_attr(not(test), allow(dead_code, reason = "the tests read it"))]
     pub work: Work,
@@ -244,6 +246,24 @@ impl File {
                 Arc::new(labels)
             }
         };
+        // The notes the file had that are gone, but whose labels references
+        // kept as written, repeats, still use: their definitions stay, as
+        // they were, as a reference deleted isn't its footnote deleted
+        // (W4's coordinator, 2026-11-09, for the owner's review).
+        let kept_notes: KeptNotes = self
+            .notes
+            .keys()
+            .filter(|&&note| !document.is_note(note))
+            .filter_map(|&note| {
+                let Some(Value::Text(label)) = self.baseline.block(note)?.props.get(keys::LABEL)
+                else {
+                    return None;
+                };
+                let folded = fold(label);
+                (labels.repeated.contains(&folded) && !labels.folded.contains_key(&folded))
+                    .then(|| (note, (folded, label.clone())))
+            })
+            .collect();
         let mut writer = Writer {
             file: self,
             document,
@@ -259,26 +279,30 @@ impl File {
             labels,
             notes: Vec::new(),
             emitted: HashSet::new(),
+            kept_notes,
             work: Cell::new(work),
         };
         // The blocks the last writing made are written as it made them only
         // where what writing them read besides is as it was: the notes'
         // labels, which marks are written with and text read back takes,
-        // and the definitions it may name. A note inserted or deleted, or
-        // a definition edited, has them written afresh. The definitions
-        // are found once for every writing, kept with what it made.
+        // and the definitions it may name, notes' kept too. A note inserted
+        // or deleted, or a definition edited, has them written afresh. The
+        // definitions are found once for every writing, kept with what it
+        // made.
         let definitions = writer.definitions();
         let last = cache.as_ref().filter(|c| {
             (Arc::ptr_eq(&c.labels, &writer.labels) || c.labels.of == writer.labels.of)
                 && c.definitions == definitions
+                && c.kept_notes == writer.kept_notes
         });
         writer.last = last;
         let written = writer.run();
-        let (out, made, labels, definitions, work) = (
+        let (out, made, labels, definitions, kept_notes, work) = (
             std::mem::take(&mut writer.out),
             std::mem::take(&mut writer.made),
             std::mem::take(&mut writer.labels),
             writer.definitions.take().unwrap_or_default(),
+            std::mem::take(&mut writer.kept_notes),
             writer.work.get(),
         );
         drop(writer);
@@ -289,6 +313,7 @@ impl File {
                     made,
                     labels,
                     definitions,
+                    kept_notes,
                     work,
                 });
                 let mut bytes = Vec::with_capacity(out.len() + 3);
@@ -432,14 +457,22 @@ struct Writer<'a> {
     notes: Vec<(Range<usize>, ObjectId, Option<String>)>,
     /// The notes whose definitions are written.
     emitted: HashSet<ObjectId>,
+    /// The notes gone whose definitions stay, for their repeats.
+    kept_notes: KeptNotes,
     /// The work done.
     work: Cell<Work>,
 }
 
+/// Notes the file had that are gone, whose definitions are kept as they
+/// were as references kept as written still use their labels: each with
+/// its label, folded and as it was.
+pub(crate) type KeptNotes = BTreeMap<ObjectId, (String, String)>;
+
 /// The label each of a document's notes is written with; the notes, in
 /// reading order; each note by its label, folded, and the longest of
-/// those; and whether a note was numbered, having no label of its own to
-/// keep.
+/// those; whether a note was numbered, having no label of its own to
+/// keep; and the labels, folded, of the references kept as written, as a
+/// note's repeats are.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Labels {
     pub of: HashMap<ObjectId, String>,
@@ -447,6 +480,7 @@ pub(crate) struct Labels {
     pub folded: HashMap<String, ObjectId>,
     pub longest: usize,
     pub numbered: bool,
+    pub repeated: HashSet<String>,
 }
 
 impl Labels {
@@ -485,10 +519,42 @@ impl Labels {
     }
 }
 
+/// The labels, folded, of the references paragraph `p` keeps as written,
+/// as a note's repeats are: runs that are footnotes' references, one or,
+/// where they've come together, several.
+fn repeats(p: &Paragraph) -> Vec<String> {
+    let mut out = Vec::new();
+    if !p.runs.iter().any(|r| r.props.contains_key(keys::SOURCE)) {
+        return out;
+    }
+    let mut chars = p.text.chars();
+    for run in &p.runs {
+        let footnote =
+            matches!(run.props.get(keys::SOURCE), Some(Value::Text(k)) if k == "footnote");
+        if !footnote {
+            chars.by_ref().take(run.len as usize).for_each(drop);
+            continue;
+        }
+        let text: String = chars.by_ref().take(run.len as usize).collect();
+        out.extend(bracketed(&text));
+    }
+    out
+}
+
+/// The label, folded, of every `[^label]` in `text`, whether Markdown
+/// reads it as a reference there or not.
+fn bracketed(text: &str) -> impl Iterator<Item = String> + '_ {
+    text.match_indices("[^").filter_map(|(at, _)| {
+        let rest = &text[at + 2..];
+        rest.find(']').map(|end| fold(&rest[..end]))
+    })
+}
+
 /// Whether `now`'s notes' labels are those `labels` gives `before`'s: the
 /// two differ only in paragraphs whose marks name the same notes in the
-/// same order, and, where a note was numbered, which no number could be
-/// taken by, holding no footnote's reference. A keystroke leaves them so.
+/// same order, that keep the same references as written, and, where a
+/// note was numbered, which no number could be taken by, holding no
+/// footnote's reference. A keystroke leaves them so.
 fn labels_kept(before: &Document, now: &Document, labels: &Labels) -> bool {
     let notes =
         |p: &doc::Paragraph| -> Vec<ObjectId> { p.marks().into_iter().map(|(_, n)| n).collect() };
@@ -497,6 +563,7 @@ fn labels_kept(before: &Document, now: &Document, labels: &Labels) -> bool {
         .all(|&id| match (before.paragraph(id), now.paragraph(id)) {
             (Some(a), Some(b)) => {
                 (!a.has_marks() && !b.has_marks() || notes(a) == notes(b))
+                    && repeats(a) == repeats(b)
                     && !(labels.numbered && (a.text.contains("[^") || b.text.contains("[^")))
             }
             _ => false,
@@ -513,6 +580,10 @@ fn labels(document: &Document, taken: &HashSet<String>) -> Labels {
     let mut unlabelled = Vec::new();
     let all = document.subtree(document.root());
     for &id in &all {
+        if let Some(p) = document.paragraph(id) {
+            out.repeated.extend(repeats(p));
+            continue;
+        }
         let Some(b) = document.block(id).filter(|b| b.kind == Kind::Note) else {
             continue;
         };
@@ -543,10 +614,7 @@ fn labels(document: &Document, taken: &HashSet<String>) -> Labels {
                 || p.runs.iter().any(|r| r.props.contains_key(keys::SOURCE)))
         {
             kept.extend(read::footnote_labels(&p.text));
-            kept.extend(p.text.match_indices("[^").filter_map(|(at, _)| {
-                let rest = &p.text[at + 2..];
-                rest.find(']').map(|end| fold(&rest[..end]))
-            }));
+            kept.extend(bracketed(&p.text));
         }
     }
     let mut n = 1u64;
@@ -781,7 +849,8 @@ impl<'a> Writer<'a> {
                 _ => None,
             };
             let what = if !alive {
-                Some(String::new())
+                // Gone, but kept as it was where its repeats use it.
+                (!self.kept_notes.contains_key(&note)).then(String::new)
             } else if self.unchanged(note) && label == had {
                 None
             } else {
@@ -924,11 +993,21 @@ impl<'a> Writer<'a> {
     /// story, where files keep them: those of new notes, and those whose
     /// places weren't written as the file had them.
     fn trailing_notes(&mut self) -> Result<(), Unheld> {
+        // The notes gone whose definitions are kept go here, as they were,
+        // where nothing wrote them where they were and they were alone on
+        // their lines.
+        let kept = self.kept_notes.keys().copied().filter(|note| {
+            self.file
+                .notes
+                .get(note)
+                .is_some_and(|s| s.prefix.is_empty())
+        });
         let notes: Vec<ObjectId> = self
             .labels
             .order
             .iter()
             .copied()
+            .chain(kept)
             .filter(|id| !self.emitted.contains(id))
             .collect();
         for note in notes {
@@ -2096,7 +2175,7 @@ impl<'a> Writer<'a> {
         }
         let mut taken: HashSet<String> = HashSet::new();
         let mut notes = String::new();
-        let folded_all = if self.labels.folded.is_empty() {
+        let folded_all = if self.labels.folded.is_empty() && self.kept_notes.is_empty() {
             String::new()
         } else {
             fold(&text)
@@ -2107,6 +2186,14 @@ impl<'a> Writer<'a> {
                 taken.insert(folded.to_string());
             }
             notes.push_str(&format!("\n\n[^{}]: x", self.labels.of[&note]));
+        }
+        // The labels of notes gone whose definitions are kept, as their
+        // repeats name them.
+        for (folded, label) in self.kept_notes.values() {
+            if folded_all.contains(&format!("[^{folded}]")) {
+                taken.insert(folded.clone());
+                notes.push_str(&format!("\n\n[^{label}]: x"));
+            }
         }
         let mut work = self.work.get();
         work.read_back += 1;

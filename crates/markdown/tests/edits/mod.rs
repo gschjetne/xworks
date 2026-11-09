@@ -14,6 +14,9 @@ const TYPED: [&str; 10] = [
     "x", " ", "[^", "]", "^", "[^1]", "[^4]", "[^5]", "[^a]: y", "[^new]",
 ];
 
+/// What a note deleted by its mark alone is called.
+pub(crate) const NOTE_DELETED: &str = "a note deleted";
+
 /// Applies the edit `bytes` make to `document`: what it was, or none if
 /// the story has nothing it can be made to, or it doesn't apply.
 pub(crate) fn apply(document: &mut Document, bytes: [u8; 4]) -> Option<&'static str> {
@@ -82,7 +85,7 @@ pub(crate) fn apply(document: &mut Document, bytes: [u8; 4]) -> Option<&'static 
                 offset: at,
                 len: 1,
             };
-            ("a note deleted", op)
+            (NOTE_DELETED, op)
         }
         5 => {
             let with_marks = paragraphs.iter().copied().filter(|&id| marked(id));
