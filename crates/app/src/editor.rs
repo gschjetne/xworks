@@ -4,7 +4,7 @@
 //! and draws the chrome around it. It takes [`Event`]s and returns
 //! [`Effect`]s; [`Editor::view`] draws its area of the window.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -954,7 +954,20 @@ impl Editor {
             View::Pages => 0,
             View::Draft => self.draft_room(),
         };
-        let foot = canvas::notes(&paragraphs, look);
+        // The footnotes at the pages' feet, laid out again only where they
+        // changed, where the flow is kept.
+        let kept = same_flow && self.laid.blocks.len() == self.laid.units.len();
+        let foot = if kept && !afresh {
+            let mut foot = std::mem::take(&mut self.laid.foot);
+            foot.update(&paragraphs, look, &todo);
+            foot
+        } else {
+            canvas::notes(&paragraphs, look)
+        };
+        debug_assert!(
+            !(kept && !afresh) || foot == canvas::notes(&paragraphs, look),
+            "notes kept where they were are as laying them out afresh makes them"
+        );
         let block = |paragraphs: &[ParagraphLayout], units: &[std::ops::Range<usize>], u| {
             let mut block = canvas::block(paragraphs, units, u, look, &foot.index);
             if block.page_break.is_some() {
@@ -962,7 +975,6 @@ impl Editor {
             }
             block
         };
-        let kept = same_flow && self.laid.blocks.len() == self.laid.units.len();
         let (units, mut blocks) = if kept {
             let units = std::mem::take(&mut self.laid.units);
             let mut blocks = std::mem::take(&mut self.laid.blocks);
@@ -1044,58 +1056,38 @@ impl Editor {
             tops.push(top);
             top += self.page_at_style(page.style).height;
         }
-        let mut places: Vec<Vec<(usize, i64)>> = paragraphs
-            .iter()
-            .map(|p| vec![(0, 0); p.layout.lines.len()])
-            .collect();
-        let pad = look.cell_padding;
-        for (n, page) in pages.iter().enumerate() {
-            for piece in &page.pieces {
-                let unit = units[piece.block].clone();
-                // A rule across the text has no lines of text.
-                if unit.is_empty() {
-                    continue;
-                }
-                if paragraphs[unit.start].place.cell.is_some() {
-                    // A table's row: every line of each of its cells.
-                    for k in unit {
-                        for (l, line) in paragraphs[k].layout.lines.iter().enumerate() {
-                            places[k][l] = (n, piece.y + pad + line.top);
-                        }
-                    }
-                    continue;
-                }
-                let k = unit.start;
-                let lines = &paragraphs[k].layout.lines;
-                let top = lines[piece.lines.start].top;
-                for l in piece.lines.clone() {
-                    places[k][l] = (n, piece.y + lines[l].top - top);
-                }
+        // Where each paragraph's lines are: kept where the flow is, for
+        // the pages poured as they were, but for the paragraphs laid out
+        // again or set otherwise.
+        let keep_places = kept && !afresh && self.laid.places.len() == paragraphs.len();
+        let kept_places = keep_places.then(|| {
+            let places = std::mem::take(&mut self.laid.places);
+            let mut again: HashSet<usize> = todo.iter().copied().collect();
+            again.extend(
+                paragraphs
+                    .iter()
+                    .enumerate()
+                    .filter(|(k, p)| places[*k].len() != p.layout.lines.len())
+                    .map(|(k, _)| k),
+            );
+            Kept {
+                places,
+                before: &before,
+                again,
             }
-            // The footnotes at its foot, each block's lines where they're
-            // drawn.
-            let foot_top = chain.frame(page.style).height - page.notes_height;
-            for note in &page.notes {
-                let laid = &foot.notes[note.note];
-                for piece in canvas::note_pieces(laid, note, foot_top) {
-                    let unit = laid.units[piece.block].clone();
-                    if paragraphs[unit.start].place.cell.is_some() {
-                        for k in unit {
-                            for (l, line) in paragraphs[k].layout.lines.iter().enumerate() {
-                                places[k][l] = (n, piece.y + pad + line.top);
-                            }
-                        }
-                        continue;
-                    }
-                    let k = unit.start;
-                    let lines = &paragraphs[k].layout.lines;
-                    let top = lines[piece.lines.start].top;
-                    for l in piece.lines.clone() {
-                        places[k][l] = (n, piece.y + lines[l].top - top);
-                    }
-                }
-            }
-        }
+        });
+        let laid = Poured {
+            paragraphs: &paragraphs,
+            units: &units,
+            foot: &foot,
+            chain: &chain,
+            pad: look.cell_padding,
+        };
+        let places = place_lines(&laid, &pages, kept_places);
+        debug_assert!(
+            !keep_places || places == place_lines(&laid, &pages, None),
+            "lines kept where they were are where placing them afresh puts them"
+        );
         // The words in notes not shown, each paragraph's counted again
         // only where it changed.
         let mut note_words = HashMap::new();
@@ -3259,6 +3251,107 @@ impl Editor {
             self.size() as f64 / POINT as f64
         )
     }
+}
+
+/// Where each line of a story's paragraphs is: its page and its top in
+/// the page's body, by paragraph and line.
+type Places = Vec<Vec<(usize, i64)>>;
+
+/// Lines placed before, to keep: their places, the pages they were placed
+/// on, and the paragraphs laid out or set again since.
+struct Kept<'a> {
+    places: Places,
+    before: &'a [canvas::Filled],
+    again: HashSet<usize>,
+}
+
+/// A story laid out and poured, as placing its lines takes it.
+struct Poured<'a> {
+    paragraphs: &'a [ParagraphLayout],
+    units: &'a [std::ops::Range<usize>],
+    foot: &'a canvas::Notes,
+    chain: &'a canvas::Chain,
+    /// The room around a table's cells' text.
+    pad: i64,
+}
+
+/// Where each line of `laid`'s paragraphs is on `pages`: its page and its
+/// top within the page's body, by paragraph and line. Given `kept`, the
+/// places as they were, the pages they were for, and the paragraphs laid
+/// out or set again since, only the lines on pages poured otherwise, and
+/// those of the paragraphs laid out again, are placed afresh.
+fn place_lines(laid: &Poured<'_>, pages: &[canvas::Filled], kept: Option<Kept<'_>>) -> Places {
+    let Poured {
+        paragraphs,
+        units,
+        foot,
+        chain,
+        pad,
+    } = *laid;
+    let keep = kept.is_some();
+    let (mut places, before, mut again) = match kept {
+        Some(k) => (k.places, k.before, k.again),
+        None => (Vec::new(), &[][..], HashSet::new()),
+    };
+    for (k, p) in paragraphs.iter().enumerate() {
+        if places
+            .get(k)
+            .is_none_or(|l| l.len() != p.layout.lines.len())
+        {
+            if k < places.len() {
+                places[k] = vec![(0, 0); p.layout.lines.len()];
+            } else {
+                places.push(vec![(0, 0); p.layout.lines.len()]);
+            }
+            again.insert(k);
+        }
+    }
+    // The lines of `unit` of `paragraphs`, a table's row's or a
+    // paragraph's, its lines `lines` placed from `y` down page `n`'s body.
+    let mut put =
+        |unit: std::ops::Range<usize>, lines: std::ops::Range<usize>, n: usize, y: i64| {
+            if paragraphs[unit.start].place.cell.is_some() {
+                for k in unit {
+                    for (l, line) in paragraphs[k].layout.lines.iter().enumerate() {
+                        places[k][l] = (n, y + pad + line.top);
+                    }
+                }
+                return;
+            }
+            let k = unit.start;
+            let all = &paragraphs[k].layout.lines;
+            let top = all[lines.start].top;
+            for l in lines {
+                places[k][l] = (n, y + all[l].top - top);
+            }
+        };
+    for (n, page) in pages.iter().enumerate() {
+        // A page poured as it was holds its paragraphs where they were.
+        let same = keep && before.get(n) == Some(page);
+        let placed =
+            |unit: &std::ops::Range<usize>| !same || unit.clone().any(|k| again.contains(&k));
+        for piece in &page.pieces {
+            let unit = units[piece.block].clone();
+            // A rule across the text has no lines of text.
+            if unit.is_empty() || !placed(&unit) {
+                continue;
+            }
+            put(unit, piece.lines.clone(), n, piece.y);
+        }
+        // The footnotes at its foot, each block's lines where they're
+        // drawn.
+        let foot_top = chain.frame(page.style).height - page.notes_height;
+        for note in &page.notes {
+            let laid = &foot.notes[note.note];
+            for piece in canvas::note_pieces(laid, note, foot_top) {
+                let unit = laid.units[piece.block].clone();
+                if placed(&unit) {
+                    put(unit, piece.lines.clone(), n, piece.y);
+                }
+            }
+        }
+    }
+    places
 }
 
 /// Everything the view needs, gathered.

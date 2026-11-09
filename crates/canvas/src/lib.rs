@@ -1196,7 +1196,7 @@ fn units_of(
 /// ([`units`]), the blocks as [`blocks`] makes them, and the note to pour
 /// of them, the space between its blocks in the first line of each after
 /// the first.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LaidNote {
     /// The note.
     pub id: ObjectId,
@@ -1214,7 +1214,7 @@ pub struct LaidNote {
 
 /// A story's footnotes laid out: each, in the order their paragraphs come,
 /// and each one's index by its ID.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Notes {
     /// The notes.
     pub notes: Vec<LaidNote>,
@@ -1226,6 +1226,30 @@ impl Notes {
     /// The notes to pour, in order.
     pub fn poured(&self) -> Vec<Note> {
         self.notes.iter().map(|n| n.note.clone()).collect()
+    }
+}
+
+impl Notes {
+    /// Lays out again the notes holding paragraphs `changed` of
+    /// `paragraphs`, whose places the notes keep, as `look` makes blocks.
+    pub fn update(
+        &mut self,
+        paragraphs: &[ParagraphLayout],
+        look: &story::Blocks,
+        changed: &[usize],
+    ) {
+        for &k in changed {
+            let Some(p) = paragraphs.get(k).filter(|p| p.place.foot) else {
+                continue;
+            };
+            let Some(&n) = p.place.note.and_then(|id| self.index.get(&id)) else {
+                continue;
+            };
+            let laid = &self.notes[n];
+            let range = laid.units.first().map_or(k, |u| u.start)
+                ..laid.units.last().map_or(k + 1, |u| u.end);
+            self.notes[n] = laid_note(paragraphs, look, laid.id, range);
+        }
     }
 }
 
@@ -1245,46 +1269,58 @@ pub fn notes(paragraphs: &[ParagraphLayout], look: &story::Blocks) -> Notes {
             .iter()
             .take_while(|q| q.place.foot && q.place.note == Some(id))
             .count();
-        let units: Vec<Range<usize>> = units_of(&paragraphs[k..end], |_| true)
-            .into_iter()
-            .map(|u| u.start + k..u.end + k)
-            .collect();
-        let none = HashMap::new();
-        let blocks: Vec<Block> = (0..units.len())
-            .map(|u| block(paragraphs, &units, u, look, &none))
-            .collect();
-        let mut lines = Vec::new();
-        let mut starts = Vec::with_capacity(blocks.len());
-        let mut spaces = Vec::with_capacity(blocks.len());
-        let mut below = 0;
-        for (i, b) in blocks.iter().enumerate() {
-            let space = if i == 0 { 0 } else { below + b.space_before };
-            starts.push(lines.len());
-            spaces.push(space);
-            lines.extend(b.lines.iter().copied());
-            if let Some(first) = lines.get_mut(starts[i]) {
-                *first += space;
-            }
-            below = b.space_after;
-        }
-        if lines.is_empty() {
-            lines.push(0);
-        }
         out.index.insert(id, out.notes.len());
-        out.notes.push(LaidNote {
-            id,
-            units,
-            blocks,
-            starts,
-            spaces,
-            note: Note {
-                lines,
-                space_after: below,
-            },
-        });
+        out.notes.push(laid_note(paragraphs, look, id, k..end));
         k = end;
     }
     out
+}
+
+/// Note `id`, whose paragraphs are `range` of `paragraphs`, laid out as
+/// [`notes`] lays it out.
+fn laid_note(
+    paragraphs: &[ParagraphLayout],
+    look: &story::Blocks,
+    id: ObjectId,
+    range: Range<usize>,
+) -> LaidNote {
+    let k = range.start;
+    let units: Vec<Range<usize>> = units_of(&paragraphs[range], |_| true)
+        .into_iter()
+        .map(|u| u.start + k..u.end + k)
+        .collect();
+    let none = HashMap::new();
+    let blocks: Vec<Block> = (0..units.len())
+        .map(|u| block(paragraphs, &units, u, look, &none))
+        .collect();
+    let mut lines = Vec::new();
+    let mut starts = Vec::with_capacity(blocks.len());
+    let mut spaces = Vec::with_capacity(blocks.len());
+    let mut below = 0;
+    for (i, b) in blocks.iter().enumerate() {
+        let space = if i == 0 { 0 } else { below + b.space_before };
+        starts.push(lines.len());
+        spaces.push(space);
+        lines.extend(b.lines.iter().copied());
+        if let Some(first) = lines.get_mut(starts[i]) {
+            *first += space;
+        }
+        below = b.space_after;
+    }
+    if lines.is_empty() {
+        lines.push(0);
+    }
+    LaidNote {
+        id,
+        units,
+        blocks,
+        starts,
+        spaces,
+        note: Note {
+            lines,
+            space_after: below,
+        },
+    }
 }
 
 /// The footnotes whose marks the lines of `paragraphs`' unit `unit` hold,
@@ -1776,7 +1812,8 @@ fn numbered_by_page(
     blocks: &mut [Block],
     notes: &Notes,
 ) -> Option<usize> {
-    if notes.notes.is_empty() {
+    let by_page = |s: &story::NoteSeries| s.restart == story::Restart::Page;
+    if notes.notes.is_empty() || !(by_page(sheet.footnotes()) || sheet.notes.iter().any(by_page)) {
         return None;
     }
     // Each footnote numbered by page, and its number on its mark's page.
