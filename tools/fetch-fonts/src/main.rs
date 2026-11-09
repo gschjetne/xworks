@@ -1,8 +1,8 @@
 //! `fetch-fonts`: downloads the fonts `spec/text/fonts.ron` lists into
 //! `fonts/`, the hyphenation patterns `spec/text/hyphenation.ron` lists
-//! into `hyphenation/`, and CommonMark's examples
-//! `spec/markdown/commonmark.ron` lists into `commonmark/`, and checks each
-//! against its hash.
+//! into `hyphenation/`, and CommonMark's examples and pulldown-cmark's of
+//! footnotes `spec/markdown/commonmark.ron` lists into `commonmark/`, and
+//! checks each against its hash.
 //!
 //! ```text
 //! fetch-fonts           fetch what's missing or wrong, check the rest
@@ -44,7 +44,13 @@ fn main() -> anyhow::Result<()> {
         dir.display()
     );
     let dir = commonmark::dir();
-    let fetched = fetch_all(&dir, &commonmark::manifest()?.files, check_only)?;
+    let manifest = commonmark::manifest()?;
+    let files: Vec<FontFile> = manifest
+        .files
+        .into_iter()
+        .chain(manifest.footnotes)
+        .collect();
+    let fetched = fetch_all(&dir, &files, check_only)?;
     println!(
         "{}: CommonMark's examples, checked ({fetched} fetched)",
         dir.display()

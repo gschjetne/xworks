@@ -1,6 +1,6 @@
-//! CommonMark's own examples, listed in `spec/markdown/commonmark.ron` and
-//! kept in `commonmark/`, beside the fonts, where `cargo run -p
-//! fetch-fonts` puts them.
+//! CommonMark's own examples, and pulldown-cmark's of footnotes, listed in
+//! `spec/markdown/commonmark.ron` and kept in `commonmark/`, beside the
+//! fonts, where `cargo run -p fetch-fonts` puts them.
 
 use std::path::PathBuf;
 
@@ -14,6 +14,10 @@ use crate::fonts::FontFile;
 pub struct Manifest {
     /// The spec's examples' file, and where it comes from.
     pub files: Vec<FontFile>,
+    /// pulldown-cmark's examples of footnotes, in the spec's own form
+    /// (M3's W4).
+    #[serde(default)]
+    pub footnotes: Vec<FontFile>,
 }
 
 /// One of the spec's examples.
@@ -95,6 +99,69 @@ pub fn load() -> Result<Vec<Example>, Error> {
         }
     }
     Ok(out)
+}
+
+/// pulldown-cmark's examples of footnotes, in their order, numbered from
+/// 1. A missing file is an error that says how to fetch it.
+pub fn footnotes() -> Result<Vec<Example>, Error> {
+    let mut out = Vec::new();
+    for file in manifest()?.footnotes {
+        let path = dir().join(&file.file);
+        let text = match std::fs::read_to_string(&path) {
+            Ok(text) => text,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                return Err(Error::MissingFetched { path });
+            }
+            Err(source) => return Err(Error::Io { path, source }),
+        };
+        let Some(examples) = spec_examples(&text, &file.file) else {
+            return Err(Error::Json { path });
+        };
+        out.extend(examples);
+    }
+    Ok(out)
+}
+
+/// The examples of a spec in CommonMark's own form: each between a fence
+/// of 32 backticks with `example` and one without, its Markdown before a
+/// line of `.` and its HTML after, `→` standing for a tab. `None` if one
+/// isn't closed.
+fn spec_examples(text: &str, section: &str) -> Option<Vec<Example>> {
+    let fence = "`".repeat(32);
+    let open = format!("{fence} example");
+    let mut out = Vec::new();
+    let mut lines = text.split_inclusive('\n');
+    while let Some(line) = lines.next() {
+        if line.trim_end() != open {
+            continue;
+        }
+        let mut markdown = String::new();
+        let mut html = String::new();
+        let mut in_html = false;
+        loop {
+            let line = lines.next()?;
+            if line.trim_end() == fence {
+                break;
+            }
+            if !in_html && line.trim_end() == "." {
+                in_html = true;
+                continue;
+            }
+            let line = line.replace('→', "\t");
+            if in_html {
+                html.push_str(&line);
+            } else {
+                markdown.push_str(&line);
+            }
+        }
+        out.push(Example {
+            number: out.len() as u32 + 1,
+            section: section.to_string(),
+            markdown,
+            html,
+        });
+    }
+    Some(out)
 }
 
 /// JSON, as much of it as the spec's examples are: arrays of objects of
@@ -266,5 +333,35 @@ mod tests {
             ])
         );
         assert_eq!(Json::parse("[1,"), None);
+    }
+
+    #[test]
+    fn a_spec_reads_as_its_examples() {
+        let fence = "`".repeat(32);
+        let text = format!(
+            "Prose.\n\n{fence} example\na→b\n\n.\n<p>a\tb</p>\n{fence}\n\n{fence} example\n.\n{fence}\n"
+        );
+        let examples = spec_examples(&text, "f").unwrap();
+        assert_eq!(
+            examples,
+            [
+                Example {
+                    number: 1,
+                    section: "f".into(),
+                    markdown: "a\tb\n\n".into(),
+                    html: "<p>a\tb</p>\n".into(),
+                },
+                Example {
+                    number: 2,
+                    section: "f".into(),
+                    markdown: String::new(),
+                    html: String::new(),
+                },
+            ]
+        );
+        assert_eq!(
+            spec_examples(&format!("{fence} example\nopen\n"), "f"),
+            None
+        );
     }
 }

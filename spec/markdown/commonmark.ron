@@ -7,12 +7,25 @@
 // The spec is under CC-BY-SA 4.0, so it isn't committed (CLAUDE.md, rule
 // 10): `cargo run -p fetch-fonts` downloads it into commonmark/, beside the
 // fonts, and checks it against its hash. CI does the same.
+//
+// Beside it, pulldown-cmark's own examples of footnotes (M3's W4), from
+// the release the workspace pins, in the spec's own form: the Markdown
+// crate reads each, writes it back and reads it again
+// (crates/markdown/tests/notes.rs). They're MIT, and fetched rather than
+// committed as the spec is.
 (
     files: [
         (
             file: "spec-0.31.2.json",
             url: "https://spec.commonmark.org/0.31.2/spec.json",
             sha256: "d431b29d97b6f73e69d547109cf5081578fac931e72afe95639ebe766c1b2a20",
+        ),
+    ],
+    footnotes: [
+        (
+            file: "pulldown-cmark-0.13.5-footnotes.txt",
+            url: "https://raw.githubusercontent.com/pulldown-cmark/pulldown-cmark/v0.13.5/pulldown-cmark/specs/footnotes.txt",
+            sha256: "9dec0c90f0ce76fe2da8dc0af0e343d0382ed5855408e2ca8167b8132d271bd6",
         ),
     ],
 )

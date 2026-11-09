@@ -3,5 +3,6 @@ target/
 fonts/
 # The hyphenation patterns, fetched with the fonts (spec/text/hyphenation.ron).
 hyphenation/
-# CommonMark's examples, fetched with the fonts (spec/markdown/commonmark.ron).
+# CommonMark's examples, and pulldown-cmark's of footnotes, fetched with the
+# fonts (spec/markdown/commonmark.ron).
 commonmark/
