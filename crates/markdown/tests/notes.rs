@@ -391,3 +391,53 @@ fn read_bytes(bytes: &[u8]) -> Read {
     };
     markdown::read(bytes, &settings).expect("what's written reads")
 }
+
+/// Written afresh, as a new file, a note's definition goes before any
+/// kept as written that repeats its label, so the note's is still the
+/// first (the fuzz target found it); a definition inside another never
+/// is a note's; and a new note's label is none that text kept as written
+/// has.
+#[test]
+fn notes_written_afresh_read_back_the_same() {
+    let sheet = sheet();
+    for text in [
+        "One[^1].\n\n[^1]: First.\n\nMore.\n\n[^1]: Repeated.\n\nEnd.\n",
+        "> One[^1].\n>\n> [^1]: First.\n\n> [^1]: Repeated, in a quote.\n",
+        "- One[^1].\n\n  [^1]: First.\n\n- [^1]: Repeated, in an item.\n",
+        "[^a]: A, with one inside.\n\n    [^b]: Inside.\n\nOne[^a] two[^b].\n\n[^b]: B.\n",
+    ] {
+        let read = markdown_read(text);
+        let written = markdown::File::empty(None)
+            .write(&read.document, &sheet)
+            .unwrap();
+        let again = read_bytes(&written);
+        assert_eq!(
+            shape(&again.document, &sheet),
+            shape(&read.document, &sheet),
+            "{text:?} written as {:?}",
+            String::from_utf8_lossy(&written)
+        );
+    }
+    let read = markdown_read(
+        "[^b]: Inside.\n\nOne[^a] two[^b].\n\n[^a]: A, with one inside.\n\n    [^b]: Inside.\n\n[^b]: B.\n",
+    );
+    assert_eq!(notes(&read.document).len(), 2);
+    // A new note, its label past the `[^2]` a definition keeps.
+    let mut read = markdown_read("One[^1].\n\n[^1]: First, see[^2].\n\n[^2]: Second.\n");
+    let mut document = read.document.clone();
+    let (id, p) = paragraph_with(&document, "One");
+    let len = p.chars().count() as u32;
+    let op = story::note_op(&mut document, id, len, Props::new(), None, None, "New.");
+    document.apply(&op).unwrap();
+    for written in [
+        markdown::File::empty(None)
+            .write(&document, &sheet)
+            .unwrap(),
+        write(&mut read, &document).unwrap().into_bytes(),
+    ] {
+        let written = String::from_utf8(written).unwrap();
+        assert!(written.contains("One[^1].[^3]"), "{written:?}");
+        let again = read_bytes(written.as_bytes());
+        assert_eq!(shape(&again.document, &sheet), shape(&document, &sheet));
+    }
+}

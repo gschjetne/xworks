@@ -383,31 +383,54 @@ struct Writer<'a> {
     emitted: HashSet<ObjectId>,
 }
 
-/// The label each of `document`'s notes is written with, in reading
-/// order: its own, if no note before it has it; or else the smallest
-/// number none has, nor the file, `taken`, folded.
+/// The label each of `document`'s notes is written with: its own, if no
+/// note before it in reading order has it; or else the smallest number
+/// no note has, nor the file, `taken`, nor text kept as written, folded,
+/// where it would name another definition or come before the mark.
 fn labels(document: &Document, taken: &HashSet<String>) -> HashMap<ObjectId, String> {
     let mut out = HashMap::new();
     let mut used: HashSet<String> = HashSet::new();
-    let mut n = 1u64;
-    for id in document.subtree(document.root()) {
+    let mut unlabelled = Vec::new();
+    let all = document.subtree(document.root());
+    for &id in &all {
         let Some(b) = document.block(id).filter(|b| b.kind == Kind::Note) else {
             continue;
         };
-        let own = match b.props.get(keys::LABEL) {
-            Some(Value::Text(l)) if valid_label(l) && !used.contains(&fold(l)) => Some(l.clone()),
-            _ => None,
-        };
-        let label = own.unwrap_or_else(|| {
-            loop {
-                let candidate = n.to_string();
-                n += 1;
-                if !used.contains(&candidate) && !taken.contains(&candidate) {
-                    break candidate;
-                }
+        match b.props.get(keys::LABEL) {
+            Some(Value::Text(l)) if valid_label(l) && used.insert(fold(l)) => {
+                out.insert(id, l.clone());
             }
-        });
-        used.insert(fold(&label));
+            _ => unlabelled.push(id),
+        }
+    }
+    if unlabelled.is_empty() {
+        return out;
+    }
+    // The labels in what's kept as written: definitions, and references
+    // repeated or to nothing.
+    let mut kept: HashSet<String> = HashSet::new();
+    for &id in &all {
+        if let Some(p) = document.paragraph(id)
+            && p.text.contains("[^")
+            && (p.props.contains_key(keys::SOURCE)
+                || p.runs.iter().any(|r| r.props.contains_key(keys::SOURCE)))
+        {
+            kept.extend(read::footnote_labels(&p.text));
+        }
+    }
+    let mut n = 1u64;
+    for id in unlabelled {
+        let label = loop {
+            let candidate = n.to_string();
+            n += 1;
+            if !used.contains(&candidate)
+                && !taken.contains(&candidate)
+                && !kept.contains(&candidate)
+            {
+                break candidate;
+            }
+        };
+        used.insert(label.clone());
         out.insert(id, label);
     }
     out
@@ -481,9 +504,56 @@ impl<'a> Writer<'a> {
                 break;
             };
             let child = top.children[top.next];
+            if let Some(note) = self.note_before(child) {
+                self.open_note(note)?;
+                continue;
+            }
+            let Some(top) = self.open.last_mut() else {
+                break;
+            };
             top.next += 1;
             self.child(child)?;
         }
+        Ok(())
+    }
+
+    /// The note whose definition is to be written before `child`, a
+    /// footnote's definition kept as written, as it has the note's label:
+    /// one not yet written, which written after it would read as a
+    /// definition repeated, and the note as this one.
+    fn note_before(&self, child: ObjectId) -> Option<ObjectId> {
+        // In a note, a definition is in another, and never a note's.
+        if self.open.iter().any(|o| o.frame == Frame::Note) {
+            return None;
+        }
+        let p = self.document.paragraph(child)?;
+        if p.props.get(keys::SOURCE) != Some(&Value::Text("footnote".to_string())) {
+            return None;
+        }
+        let rest = p.text.trim_start_matches(' ').strip_prefix("[^")?;
+        let label = fold(&rest[..rest.find("]:")?]);
+        self.labels
+            .iter()
+            .find(|(note, l)| {
+                fold(l) == label && !self.emitted.contains(note) && self.document.is_note(**note)
+            })
+            .map(|(&note, _)| note)
+    }
+
+    /// Opens note `note`'s definition as a block of the innermost
+    /// container: its label, and its blocks, the first on the label's
+    /// line and the rest indented under it.
+    fn open_note(&mut self, note: ObjectId) -> Result<(), Unheld> {
+        self.check_note(note)?;
+        self.separate(note, false);
+        self.top().prev = Some((note, false));
+        let label = self.labels.get(&note).cloned().unwrap_or_default();
+        let children = self.document.children(note).to_vec();
+        let mut open = Open::new(note, Frame::Note, children, false);
+        open.first = format!("[^{label}]: ");
+        open.rest = "    ".to_string();
+        self.open.push(open);
+        self.emitted.insert(note);
         Ok(())
     }
 
@@ -524,6 +594,27 @@ impl<'a> Writer<'a> {
     /// the first on the label's line and the rest indented under it, each
     /// line after what its containers put there, `prefix`.
     fn definition(&mut self, note: ObjectId, prefix: &str) -> Result<String, Unheld> {
+        self.check_note(note)?;
+        let b = self.document.block(note).expect("a note");
+        let label = self.labels.get(&note).cloned().unwrap_or_default();
+        let rest: String = prefix
+            .chars()
+            .map(|c| if c == '>' { '>' } else { ' ' })
+            .collect();
+        let mut open = Open::new(note, Frame::Note, b.children.clone(), false);
+        open.first = format!("{prefix}[^{label}]: ");
+        open.rest = format!("{rest}    ");
+        let out = std::mem::take(&mut self.out);
+        let around = std::mem::replace(&mut self.open, vec![open]);
+        let written = self.write_open();
+        let text = std::mem::replace(&mut self.out, out);
+        self.open = around;
+        written.map(|()| text)
+    }
+
+    /// Refuses note `note` if Markdown can't hold it: an endnote, or a
+    /// property a footnote's definition can't say.
+    fn check_note(&self, note: ObjectId) -> Result<(), Unheld> {
         let b = self.document.block(note).expect("a note");
         for (key, value) in &b.props {
             match key.as_str() {
@@ -548,20 +639,7 @@ impl<'a> Writer<'a> {
                 }
             }
         }
-        let label = self.labels.get(&note).cloned().unwrap_or_default();
-        let rest: String = prefix
-            .chars()
-            .map(|c| if c == '>' { '>' } else { ' ' })
-            .collect();
-        let mut open = Open::new(note, Frame::Note, b.children.clone(), false);
-        open.first = format!("{prefix}[^{label}]: ");
-        open.rest = format!("{rest}    ");
-        let out = std::mem::take(&mut self.out);
-        let around = std::mem::replace(&mut self.open, vec![open]);
-        let written = self.write_open();
-        let text = std::mem::replace(&mut self.out, out);
-        self.open = around;
-        written.map(|()| text)
+        Ok(())
     }
 
     /// The file's text in `range`, as it's written: with `splices` to it,
@@ -578,6 +656,14 @@ impl<'a> Writer<'a> {
             if lines.start < range.start || lines.end > range.end {
                 continue;
             }
+            // Written already, before a definition of its label kept as
+            // written: gone from here.
+            let empty = Some(String::new());
+            let what = if self.emitted.contains(note) {
+                &empty
+            } else {
+                what
+            };
             match what {
                 None => {
                     self.emitted.insert(*note);

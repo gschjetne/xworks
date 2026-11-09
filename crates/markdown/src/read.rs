@@ -199,7 +199,8 @@ pub(crate) fn footnote_labels(text: &str) -> HashSet<String> {
 /// The footnotes of `text`, from `start`, that are notes (M3's W4): each
 /// label, folded, whose first reference outside a definition and a
 /// picture's description is followed, or preceded, by a definition, the
-/// first of its label, not in another; with where that definition starts.
+/// first of its label that isn't in another, as one in another is never
+/// a note; with where that definition starts.
 /// Those `taken` are none. And every label the file has, folded, which a
 /// new note's label mustn't be.
 fn footnotes(
@@ -212,16 +213,16 @@ fn footnotes(
         return (HashMap::new(), labels);
     }
     let mut referenced: HashSet<String> = HashSet::new();
-    let mut defined: HashMap<String, (usize, bool)> = HashMap::new();
+    let mut defined: HashMap<String, usize> = HashMap::new();
     let (mut in_definition, mut in_image) = (0usize, 0usize);
     for (event, range) in Parser::new_ext(&text[start..], OPTIONS).into_offset_iter() {
         match event {
             Event::Start(Tag::FootnoteDefinition(label)) => {
                 let label = fold(&label);
                 labels.insert(label.clone());
-                defined
-                    .entry(label)
-                    .or_insert((range.start + start, in_definition > 0));
+                if in_definition == 0 {
+                    defined.entry(label).or_insert(range.start + start);
+                }
                 in_definition += 1;
             }
             Event::End(TagEnd::FootnoteDefinition) => {
@@ -241,10 +242,7 @@ fn footnotes(
     }
     let real = defined
         .into_iter()
-        .filter(|(label, (_, nested))| {
-            !nested && referenced.contains(label) && !taken.contains(label)
-        })
-        .map(|(label, (at, _))| (label, at))
+        .filter(|(label, _)| referenced.contains(label) && !taken.contains(label))
         .collect();
     (real, labels)
 }
@@ -2075,14 +2073,35 @@ impl<'a> Builder<'a> {
         self.push(&OBJECT.to_string(), props);
     }
 
-    /// Ends a block kept whole, as a footnote's definition is.
+    /// Ends a block kept whole, as a footnote's definition is: its text
+    /// without what its containers put before its lines, a list item's
+    /// marker on its first line included, so it's written afresh in them
+    /// as it was.
     fn end_kept(&mut self, _id: ObjectId, range: Range<usize>) {
         let lines = self.index.whole(self.text, &range);
         let depth = self.quotes;
-        let text: Vec<&str> = self.text[lines.clone()]
-            .lines()
-            .map(|l| strip_prefixes(l, depth).trim_end())
-            .collect();
+        let source = self.text;
+        let k = self.stack.len() - 1;
+        let mut text: Vec<&str> = Vec::new();
+        let mut at = lines.start;
+        while at < lines.end {
+            let end = self.index.end(at).min(lines.end);
+            let stop = without_ending(source, end).max(at);
+            let content = if at <= range.start && range.start <= stop {
+                &source[range.start..stop]
+            } else {
+                match self.prefix_end(k, at) {
+                    Some(p) if p <= stop => &source[p..stop],
+                    // A lazy line: its quotes' marks, if any.
+                    _ => strip_prefixes(&source[at..stop], depth),
+                }
+            };
+            text.push(content.trim_end());
+            if end <= at {
+                break;
+            }
+            at = end;
+        }
         let kind = if self.text[range.start..].starts_with("[^") {
             "footnote"
         } else {
