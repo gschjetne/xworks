@@ -90,7 +90,7 @@ impl Editor {
     /// The page style the Page tab edits: the one chosen there, while
     /// it's one of the document's; otherwise the caret's page's, or in a
     /// draft the one most pages take; or the first.
-    pub(crate) fn page_tab_style(&self) -> Option<ObjectId> {
+    pub fn page_tab_style(&self) -> Option<ObjectId> {
         self.page_tab
             .filter(|&id| self.sheet.page_index(id).is_some())
             .or_else(|| self.caret_page_style())

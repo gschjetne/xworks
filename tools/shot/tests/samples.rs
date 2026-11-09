@@ -28,6 +28,7 @@ fn the_samples_open_as_documents() {
             "The Shape of a Page (Modern).xw",
             "The Shape of a Page (Technical).xw",
             "The Shape of a Page (Manuscript).xw",
+            "The Shape of a Page (a short book).xw",
         ]
     );
     for path in &written {
