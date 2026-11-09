@@ -136,8 +136,8 @@ fn pairs(list: &[(&str, &str)]) -> Vec<(String, String)> {
 
 /// Insert Footnote puts a mark at the caret and the caret in the note, in
 /// Note Text; what's typed goes in the note; Escape comes back out, after
-/// the mark; the status bar counts the note's words apart; Undo takes the
-/// typing and the note back, the caret in the story.
+/// the mark; the status bar counts the text's words, leaving the note's
+/// out; Undo takes the typing and the note back, the caret in the story.
 #[test]
 fn insert_footnote_puts_the_caret_in_its_note() {
     let res = res("insert");
@@ -151,8 +151,9 @@ fn insert_footnote_puts_the_caret_in_its_note() {
     assert_eq!(editor.sheet().style_of(p).name, "Note Text");
     type_in(&mut editor, "A note.");
     assert_eq!(notes(&editor), pairs(&[("1", "A note.")]));
+    // The text's words only, as Word counts them (review n10tc38g).
     assert!(
-        editor.status().ends_with("2 words, 2 in notes"),
+        editor.status().ends_with("   2 words"),
         "{}",
         editor.status()
     );

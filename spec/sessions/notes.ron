@@ -4,7 +4,8 @@
 // again by going into it from its mark; a paragraph with its notes copied
 // and pasted, its notes coming along, numbered afresh; and Undo taking the
 // paste back whole. The footnotes go at the foot of the page, and the
-// endnote after the text, under its series' title.
+// endnote after the text, under its series' title. The status bar
+// counts the text's words, leaving the notes' out (review n10tc38g).
 (
     size: (900, 700),
     events: [
@@ -80,5 +81,5 @@
         "Body: A mark to delete, gone.",
         "Body: ",
     ]),
-    status: Some("Page 1 of 1   ·   Body   ·   11 pt   ·   17 words, 9 in notes"),
+    status: Some("Page 1 of 1   ·   Body   ·   11 pt   ·   17 words"),
 )

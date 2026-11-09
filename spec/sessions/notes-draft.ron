@@ -3,6 +3,8 @@
 // Escape brings the caret back after its mark; Show All Notes opens them
 // all, and a note is gone into from its mark selected, edited, and left;
 // a mark selected and deleted takes its note, and Undo brings it back.
+// The status bar counts the text's words, leaving the notes' out
+// (review n10tc38g).
 (
     size: (900, 700),
     events: [
@@ -48,5 +50,5 @@
     ]),
     on: ["view-draft"],
     off: ["show-notes"],
-    status: Some("Draft   ·   Body   ·   11 pt   ·   7 words, 10 in notes"),
+    status: Some("Draft   ·   Body   ·   11 pt   ·   7 words"),
 )

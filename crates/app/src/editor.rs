@@ -268,9 +268,6 @@ struct Laid {
     /// place in its level's.
     levels: HashMap<Option<ObjectId>, Vec<ObjectId>>,
     level_index: HashMap<ObjectId, usize>,
-    /// The words in notes that aren't shown, each paragraph's, counted
-    /// when it changed.
-    note_words: HashMap<ObjectId, usize>,
 }
 
 /// A panel of things to choose from, such as documents to open: each
@@ -538,7 +535,6 @@ impl Editor {
                 shown: Vec::new(),
                 levels: HashMap::new(),
                 level_index: HashMap::new(),
-                note_words: HashMap::new(),
             },
             document,
             history,
@@ -1081,24 +1077,6 @@ impl Editor {
             !keep_places || places == place_lines(&laid, &pages, None),
             "lines kept where they were are where placing them afresh puts them"
         );
-        // The words in notes not shown, each paragraph's counted again
-        // only where it changed.
-        let mut note_words = HashMap::new();
-        for n in &self.laid.notes {
-            if self.laid.shown.contains(&n.note) {
-                continue;
-            }
-            for id in self.document.subtree(n.note) {
-                let Some(p) = self.document.paragraph(id) else {
-                    continue;
-                };
-                let count = match self.laid.note_words.get(&id) {
-                    Some(&count) if unchanged(id) => count,
-                    _ => story::word_count(p, &self.sheet),
-                };
-                note_words.insert(id, count);
-            }
-        }
         self.laid = Laid {
             document: self.document.clone(),
             entries,
@@ -1120,7 +1098,6 @@ impl Editor {
             shown: std::mem::take(&mut self.laid.shown),
             levels: std::mem::take(&mut self.laid.levels),
             level_index: std::mem::take(&mut self.laid.level_index),
-            note_words,
         };
     }
 
@@ -3217,22 +3194,18 @@ impl Editor {
     }
 
     /// What the status bar says: the page, or that it's a draft, the
-    /// style and size at the caret, and the document's words.
+    /// style and size at the caret, and the text's words, leaving notes
+    /// out, as Word's does (project owner, 2026-11-09, review n10tc38g).
     pub fn status(&self) -> String {
-        // The story's words, and those in notes apart.
-        let (mut words, mut in_notes) = (0, 0);
-        for (entry, count) in self.laid.entries.iter().zip(&self.laid.words) {
-            match entry.place.note {
-                None => words += count,
-                Some(_) => in_notes += count,
-            }
-        }
-        in_notes += self.laid.note_words.values().sum::<usize>();
-        let words = if self.laid.notes.is_empty() {
-            format!("{words} words")
-        } else {
-            format!("{words} words, {in_notes} in notes")
-        };
+        let words: usize = self
+            .laid
+            .entries
+            .iter()
+            .zip(&self.laid.words)
+            .filter(|(entry, _)| entry.place.note.is_none())
+            .map(|(_, count)| count)
+            .sum();
+        let words = format!("{words} words");
         let p = self.paragraph(self.focus.paragraph);
         let style = &self.sheet.style_of(p).name;
         let place = match self.view {
