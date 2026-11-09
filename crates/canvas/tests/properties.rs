@@ -102,19 +102,26 @@ fn frame() -> impl Strategy<Value = Frame> {
     )
 }
 
-/// A chain of one to four page styles, each followed by any of them.
+/// A chain of one to four page styles, each followed by any of them,
+/// one-sided or two-sided.
 fn chain() -> impl Strategy<Value = Chain> {
-    (prop::collection::vec(frame(), 1..5), 0..4usize).prop_map(|(mut frames, first)| {
-        let n = frames.len();
-        for f in &mut frames {
-            f.next %= n;
-        }
-        Chain {
-            frames,
-            first: first % n,
-            breaks: true,
-        }
-    })
+    (
+        prop::collection::vec(frame(), 1..5),
+        0..4usize,
+        any::<bool>(),
+    )
+        .prop_map(|(mut frames, first, two_sided)| {
+            let n = frames.len();
+            for f in &mut frames {
+                f.next %= n;
+            }
+            Chain {
+                frames,
+                first: first % n,
+                breaks: true,
+                two_sided,
+            }
+        })
 }
 
 fn document() -> impl Strategy<Value = (Chain, Vec<(Block, Text)>)> {
@@ -287,44 +294,81 @@ proptest! {
     #[test]
     fn pages_go_by_the_chain_and_the_breaks((chain, blocks) in document()) {
         let pages = pour(&chain, &blocks);
-        for (i, page) in pages.iter().enumerate() {
+        let right = story::right_hand;
+        // The break a page starts.
+        let starts = |page: &Filled| {
+            page.pieces
+                .first()
+                .filter(|q| q.lines.start == 0)
+                .and_then(|q| blocks[q.block].0.page_break)
+        };
+        let mut i = 0;
+        while i < pages.len() {
+            let page = &pages[i];
             let (natural_style, natural_number) = match i.checked_sub(1) {
                 Some(j) => (chain.frame(pages[j].style).next, pages[j].number + 1),
                 None => (chain.first, 1),
             };
-            // The break this page starts, past a blank page put in for it.
-            let starts = |page: &Filled| {
-                page.pieces
-                    .first()
-                    .filter(|q| q.lines.start == 0)
-                    .and_then(|q| blocks[q.block].0.page_break)
-            };
-            if page.blank {
-                let next = pages.get(i + 1).expect("a page after a blank one");
-                let b = starts(next).expect("a blank page goes before a break");
-                let number = b.number.unwrap_or(natural_number);
-                prop_assert_eq!(page.number, number);
-                prop_assert_eq!(page.style, natural_style);
-                prop_assert!(b.side != Side::Next);
-                prop_assert_eq!(story::right_hand(number), b.side == Side::Left, "it's on the wrong side");
-                continue;
-            }
-            let after_blank = i > 0 && pages[i - 1].blank;
-            match starts(page) {
+            // The page a blank one goes before, which is never blank.
+            let at = if page.blank { i + 1 } else { i };
+            let start = pages.get(at).expect("a page after a blank one");
+            prop_assert!(!start.blank, "one blank page at most");
+            match starts(start) {
                 Some(b) => {
-                    let number = if after_blank { natural_number } else { b.number.unwrap_or(natural_number) };
-                    prop_assert_eq!(page.number, number);
-                    prop_assert_eq!(page.style, b.style.unwrap_or(natural_style));
+                    // The number the break asks, moved on where it's on the
+                    // wrong side.
+                    let asked = b.number.unwrap_or(natural_number);
+                    let wrong = match b.side {
+                        Side::Next => false,
+                        Side::Right => !right(asked),
+                        Side::Left => right(asked),
+                    };
+                    let number = if wrong { asked + 1 } else { asked };
+                    // A blank page numbered as the start would have been,
+                    // or, on two-sided pages, where the start would have
+                    // the side of the page before, one numbered on from it,
+                    // or that one where it falls opposite.
+                    let blank = match i.checked_sub(1) {
+                        Some(j) if chain.two_sided => (right(pages[j].number) == right(number))
+                            .then_some(if wrong { asked } else { natural_number }),
+                        _ => wrong.then_some(asked),
+                    };
+                    prop_assert_eq!(page.blank, blank.is_some());
+                    let mut style = natural_style;
+                    if let Some(n) = blank {
+                        prop_assert_eq!((page.style, page.number), (natural_style, n));
+                        style = chain.frame(page.style).next;
+                    }
+                    prop_assert_eq!(start.number, number);
+                    prop_assert_eq!(start.style, b.style.unwrap_or(style));
                     match b.side {
-                        Side::Next => prop_assert!(!after_blank),
-                        Side::Right => prop_assert!(story::right_hand(page.number)),
-                        Side::Left => prop_assert!(!story::right_hand(page.number)),
+                        Side::Next => {}
+                        Side::Right => prop_assert!(right(start.number)),
+                        Side::Left => prop_assert!(!right(start.number)),
                     }
                 }
                 None => {
-                    prop_assert!(!after_blank);
+                    prop_assert!(!page.blank, "a blank page goes before a break");
                     prop_assert_eq!((page.style, page.number), (natural_style, natural_number));
                 }
+            }
+            i = at + 1;
+        }
+    }
+
+    /// On two-sided pages, which alternate on paper, every page is on the
+    /// other side from the page before by its number, across restarts
+    /// (project owner, 2026-11-09, review aaefve79).
+    #[test]
+    fn two_sided_pages_always_alternate((chain, blocks) in document()) {
+        let pages = pour(&chain, &blocks);
+        if chain.two_sided {
+            for pair in pages.windows(2) {
+                prop_assert_ne!(
+                    story::right_hand(pair[0].number),
+                    story::right_hand(pair[1].number),
+                    "pages {} and {}", pair[0].number, pair[1].number
+                );
             }
         }
     }

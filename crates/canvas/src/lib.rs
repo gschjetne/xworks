@@ -57,6 +57,12 @@
 //! - Sides go by number, odd on the right: a start that must be on one
 //!   side has a blank page before it where its number would put it on the
 //!   other, counted and numbered, in the style the chain gives it.
+//! - Two-sided pages alternate on paper (project owner, 2026-11-09, review
+//!   aaefve79): where a restart would put a page on the side of the page
+//!   before it, a blank page numbered on from the page before goes first,
+//!   as LaTeX's `\mainmatter` puts one in; at most one blank page goes
+//!   before a page, and a start moved on to its side needs none where it
+//!   then falls opposite the page before.
 //! - Each page's body is its style's; lines are set for its width, so a
 //!   block starting on a page of another width than it was laid out for is
 //!   set again at that width, and a paragraph crossing onto one is set
@@ -89,11 +95,13 @@
 //!   `a_line_taller_than_the_page_gets_one`, `a_forced_break_ends_the_page`,
 //!   `a_heading_never_jumps_a_break`,
 //!   `a_right_hand_start_has_a_blank_page_before_it_where_it_would_fall_left`,
+//!   `two_sided_pages_alternate_where_numbers_restart`,
 //!   `pages_follow_the_chain_and_breaks_name_their_styles` and
 //!   `a_paragraph_crossing_onto_a_narrower_page_is_set_again_from_its_first_line`;
 //!   over random chains, breaks and widths, `tests/properties.rs`,
-//!   `keep_with_next_never_crosses_a_forced_break` and
-//!   `pages_go_by_the_chain_and_the_breaks`).
+//!   `keep_with_next_never_crosses_a_forced_break`,
+//!   `pages_go_by_the_chain_and_the_breaks` and
+//!   `two_sided_pages_always_alternate`).
 //! - **Every line of every block is placed once, in order,** within its
 //!   page's body, as it's set for that page's width, but a line taller
 //!   than the page alone on one, and there's always a page, if only an
@@ -298,11 +306,17 @@ pub struct Chain {
     pub first: usize,
     /// Whether a block's page break starts a page.
     pub breaks: bool,
+    /// Whether its pages are printed on both sides of the paper, so they
+    /// alternate there, right-hand and left-hand: then numbers restarting
+    /// never put two pages of one side together (project owner,
+    /// 2026-11-09, review aaefve79).
+    pub two_sided: bool,
 }
 
 impl Chain {
     /// `sheet`'s page styles, each followed by the one it names, from the
-    /// first; breaks start pages.
+    /// first; breaks start pages. It's two-sided where any of them is
+    /// mirrored.
     pub fn of(sheet: &StyleSheet) -> Chain {
         Chain {
             frames: sheet
@@ -316,6 +330,7 @@ impl Chain {
                 .collect(),
             first: 0,
             breaks: true,
+            two_sided: sheet.pages.iter().any(|p| p.mirrored),
         }
     }
 
@@ -330,6 +345,7 @@ impl Chain {
             }],
             first: 0,
             breaks: false,
+            two_sided: false,
         }
     }
 
@@ -453,25 +469,48 @@ impl Filled {
 /// Opens the page after `pages`' last, starting at `start`, as the chain
 /// gives it, or as `page_break` says: its page style the one the page
 /// before names to follow it, or the break's; its number one on, or the
-/// break's. Where a break wants a side the number doesn't give it, a blank
-/// page goes first, the chain's, numbered so (project owner, 2026-10-31,
-/// review 65vs1375).
+/// break's. Sides go by number, odd on the right. Where a break wants a
+/// side the number doesn't give it, the page takes the next number, and a
+/// blank page goes first, the chain's, numbered as the page would have
+/// been (project owner, 2026-10-31, review 65vs1375).
+///
+/// On two-sided pages, which alternate on paper, no page has the side of
+/// the page before it (project owner, 2026-11-09, review aaefve79). Where
+/// a restart would give a page the side of the page before, a blank page
+/// goes first, numbered on from the page before, as LaTeX's `\mainmatter`
+/// puts one in: front matter ending on page v is followed by a blank page
+/// vi, and chapter one starts on page 1, on the right. A page moved on to
+/// its side has the blank page numbered as it would have been before it
+/// only where that blank page falls opposite the page before; where the
+/// page moved on falls opposite it, it needs none. So at most one blank
+/// page goes before a page.
 fn open(pages: &mut Vec<Filled>, chain: &Chain, page_break: Option<&PageBreak>, start: Start) {
+    let before = pages.last().map(|p| p.number);
     let (mut style, mut number) = match pages.last() {
         Some(p) => (chain.frame(p.style).next, p.number.saturating_add(1)),
         None => (chain.first, 1),
     };
     if let Some(b) = page_break {
-        number = b.number.unwrap_or(number);
+        let asked = b.number.unwrap_or(number);
         let wrong = match b.side {
             Side::Next => false,
-            Side::Right => !story::right_hand(number),
-            Side::Left => story::right_hand(number),
+            Side::Right => !story::right_hand(asked),
+            Side::Left => story::right_hand(asked),
         };
-        if wrong {
-            pages.push(Filled::empty(style, number, true, start.clone()));
+        number = if wrong {
+            asked.saturating_add(1)
+        } else {
+            asked
+        };
+        // The blank page that goes first, if one does, by its number.
+        let blank = match before {
+            Some(p) if chain.two_sided => (story::right_hand(p) == story::right_hand(number))
+                .then(|| if wrong { asked } else { p.saturating_add(1) }),
+            _ => wrong.then_some(asked),
+        };
+        if let Some(n) = blank {
+            pages.push(Filled::empty(style, n, true, start.clone()));
             style = chain.frame(style).next;
-            number = number.saturating_add(1);
         }
         style = b.style.filter(|&s| s < chain.frames.len()).unwrap_or(style);
     }
@@ -2666,6 +2705,7 @@ mod tests {
             }],
             first: 0,
             breaks: true,
+            two_sided: false,
         };
         super::paginate(&chain, blocks, &mut |_, _| panic!("set at its width"))
             .into_iter()
@@ -2799,6 +2839,7 @@ mod tests {
                 .collect(),
             first: 0,
             breaks: true,
+            two_sided: false,
         }
     }
 
@@ -2899,6 +2940,82 @@ mod tests {
                 (0, 2, true, vec![]),
                 (0, 3, false, vec![(1, 0, 2)]),
             ]
+        );
+    }
+
+    /// On two-sided pages, which alternate on paper, no page has the side
+    /// of the page before (project owner, 2026-11-09, review aaefve79): a
+    /// restart that would give it one has a blank page before it numbered
+    /// on from the page before, and one page moved on to its side has the
+    /// blank page numbered as it would have been before it only where that
+    /// falls opposite the page before; never two blank pages.
+    #[test]
+    fn two_sided_pages_alternate_where_numbers_restart() {
+        let one_sided = chain(&[(WIDTH, 100, 0)]);
+        let two_sided = Chain {
+            two_sided: true,
+            ..one_sided.clone()
+        };
+        // Each page's number, and whether it's blank.
+        let numbers = |chain: &Chain, blocks: &[Block]| -> Vec<(i64, bool)> {
+            super::paginate(chain, blocks, &mut one_width)
+                .iter()
+                .map(|p| (p.number, p.blank))
+                .collect()
+        };
+        let front = |n: i64| (1..=n).map(|k| (k, false)).collect::<Vec<_>>();
+        let then = |mut pages: Vec<(i64, bool)>, more: &[(i64, bool)]| {
+            pages.extend_from_slice(more);
+            pages
+        };
+        // Five pages of front matter, i to v, and chapter one restarting
+        // at 1 on the right: a blank page vi, so 1 is on the right on
+        // paper too. One-sided, none.
+        let chapter = [para(50), breaking(2, Side::Right, None, Some(1))];
+        assert_eq!(
+            numbers(&two_sided, &chapter),
+            then(front(5), &[(6, true), (1, false)])
+        );
+        assert_eq!(numbers(&one_sided, &chapter), then(front(5), &[(1, false)]));
+        // Four, as `book-pages` has: none.
+        let chapter = [para(40), breaking(2, Side::Right, None, Some(1))];
+        assert_eq!(numbers(&two_sided, &chapter), then(front(4), &[(1, false)]));
+        // A restart to an even number after an even page, with no side
+        // asked for, or on the left: a blank page 5 first.
+        for side in [Side::Next, Side::Left] {
+            let blocks = [para(40), breaking(2, side, None, Some(2))];
+            assert_eq!(
+                numbers(&two_sided, &blocks),
+                then(front(4), &[(5, true), (2, false)]),
+                "{side:?}"
+            );
+        }
+        // A plain new page restarting at 1 after page 1.
+        let blocks = [para(2), breaking(2, Side::Next, None, Some(1))];
+        assert_eq!(
+            numbers(&two_sided, &blocks),
+            [(1, false), (2, true), (1, false)]
+        );
+        // A right-hand start restarting at 2, moved on to 3: after page 3,
+        // the blank page 2 goes first, as on one-sided pages; after page
+        // 4, page 3 falls on the right as it is, with none.
+        let blocks = [para(30), breaking(2, Side::Right, None, Some(2))];
+        assert_eq!(
+            numbers(&two_sided, &blocks),
+            then(front(3), &[(2, true), (3, false)])
+        );
+        let blocks = [para(40), breaking(2, Side::Right, None, Some(2))];
+        assert_eq!(numbers(&two_sided, &blocks), then(front(4), &[(3, false)]));
+        assert_eq!(
+            numbers(&one_sided, &blocks),
+            then(front(4), &[(2, true), (3, false)])
+        );
+        // Numbers going on need nothing new: a right-hand start after page
+        // 1 has its blank page 2, as before.
+        let blocks = [para(2), breaking(2, Side::Right, None, None)];
+        assert_eq!(
+            numbers(&two_sided, &blocks),
+            [(1, false), (2, true), (3, false)]
         );
     }
 

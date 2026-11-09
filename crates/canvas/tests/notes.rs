@@ -161,8 +161,9 @@ fn chain() -> impl Strategy<Value = Chain> {
             1..4,
         ),
         0..4usize,
+        any::<bool>(),
     )
-        .prop_map(|(frames, first)| {
+        .prop_map(|(frames, first, two_sided)| {
             let n = frames.len();
             Chain {
                 frames: frames
@@ -175,6 +176,7 @@ fn chain() -> impl Strategy<Value = Chain> {
                     .collect(),
                 first: first % n,
                 breaks: true,
+                two_sided,
             }
         })
 }
@@ -368,6 +370,7 @@ fn a_long_note_goes_on_at_the_next_pages_foot() {
         }],
         first: 0,
         breaks: true,
+        two_sided: false,
     };
     // Eight lines of ten; a mark on the fifth naming a note of six lines
     // of ten, and a paragraph after.
