@@ -1698,6 +1698,7 @@ name = "xworks-fuzz"
 version = "0.0.0"
 dependencies = [
  "app",
+ "canvas",
  "chrome",
  "doc",
  "libfuzzer-sys",

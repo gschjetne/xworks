@@ -18,6 +18,7 @@ cargo-fuzz = true
 
 [dependencies]
 app = { path = "../crates/app" }
+canvas = { path = "../crates/canvas" }
 chrome = { path = "../crates/chrome" }
 doc = { path = "../crates/doc" }
 libfuzzer-sys = "0.4.12"  # cargo-fuzz's harness
