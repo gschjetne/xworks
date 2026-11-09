@@ -52,10 +52,12 @@ pub fn links(bytes: &[u8]) -> Vec<String> {
     let start = front_matter(text).map_or(0, |r| r.end);
     let mut out: Vec<String> = Vec::new();
     for event in Parser::new_ext(&text[start..], OPTIONS) {
-        if let Event::Start(Tag::Image { dest_url, .. }) = event
-            && !out.iter().any(|l| *l == *dest_url)
-        {
-            out.push(dest_url.to_string());
+        if let Event::Start(Tag::Image { dest_url, .. }) = event {
+            // As the story holds it, a NUL read as U+FFFD (`replace_nul`).
+            let link = dest_url.replace('\0', "\u{fffd}");
+            if !out.contains(&link) {
+                out.push(link);
+            }
         }
     }
     out
@@ -2092,8 +2094,10 @@ impl<'a> Builder<'a> {
         {
             self.pictured.push(p.id);
         }
-        if self.linked.insert(image.src.clone()) {
-            self.links.push(image.src);
+        // As the story holds it, a NUL read as U+FFFD (`replace_nul`).
+        let link = image.src.replace('\0', "\u{fffd}");
+        if self.linked.insert(link.clone()) {
+            self.links.push(link);
         }
         self.push(&OBJECT.to_string(), props);
     }
@@ -2261,6 +2265,14 @@ impl<'a> Builder<'a> {
             }),
         ));
         objects.sort_by_key(|(id, _)| *id);
+        // NUL is read as U+FFFD, as CommonMark requires, so the story holds
+        // what its text written afresh reads back as; the file keeps its
+        // bytes for what isn't edited.
+        for (_, object) in &mut objects {
+            if let Object::Paragraph(p) = object {
+                replace_nul(p);
+            }
+        }
         for id in &self.pictured {
             let Ok(k) = objects.binary_search_by_key(id, |(id, _)| *id) else {
                 continue;
@@ -2317,6 +2329,42 @@ impl<'a> Builder<'a> {
             notes: self.note_sources,
             labels: self.labels,
         })
+    }
+}
+
+/// `p` as CommonMark reads it: each U+0000 in its text, and in what its
+/// properties and its runs' hold that the file gave, as links' targets
+/// and pictures' descriptions, the replacement character U+FFFD ("for
+/// security reasons", as CommonMark's section 2.3 says). One character for
+/// one, so its runs cover its text as they did. Its language, which front
+/// matter gives, is left as it is.
+fn replace_nul(p: &mut Paragraph) {
+    fn replaced(props: &Props) -> Option<Props> {
+        let nul = |(k, v): (&String, &Value)| {
+            k != keys::LANGUAGE && matches!(v, Value::Text(t) if t.contains('\0'))
+        };
+        props.iter().any(nul).then(|| {
+            props
+                .iter()
+                .map(|(k, v)| match v {
+                    Value::Text(t) if k != keys::LANGUAGE => {
+                        (k.clone(), Value::Text(t.replace('\0', "\u{fffd}")))
+                    }
+                    _ => (k.clone(), v.clone()),
+                })
+                .collect()
+        })
+    }
+    if p.text.contains('\0') {
+        p.text = p.text.replace('\0', "\u{fffd}");
+    }
+    if let Some(props) = replaced(&p.props) {
+        p.props = props;
+    }
+    for run in &mut p.runs {
+        if let Some(props) = replaced(&run.props) {
+            run.props = Arc::new(props);
+        }
     }
 }
 

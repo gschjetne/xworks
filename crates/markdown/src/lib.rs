@@ -50,6 +50,10 @@
 //! - **Reading never fails on UTF-8 and never panics;** a file that isn't
 //!   UTF-8 is a [`ReadError`] saying where (`tests/outside.rs`,
 //!   `a_file_that_isnt_utf8_is_an_error`; the `markdown_file` fuzz target).
+//! - **A NUL reads as U+FFFD,** as CommonMark requires, in text and in what
+//!   links and pictures hold, so a line with one can be edited: untouched
+//!   it's written back byte for byte, NUL and all, and edited, with U+FFFD
+//!   (`tests/outside.rs`, `a_nul_reads_as_the_replacement_character`).
 //! - **Untouched is byte for byte:** a file read and written back without
 //!   edits is the same bytes, for every CommonMark example and our own
 //!   files (`tests/commonmark.rs`,
