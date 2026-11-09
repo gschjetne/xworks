@@ -4,7 +4,8 @@
 //! faces, colours, tab layouts and list definitions.
 //!
 //! - **Choosing what to edit.** At its head, a kind (Paragraph styles,
-//!   Character styles, Faces, Colours, Tab layouts, Lists) and one of it;
+//!   Character styles, Faces, Colours, Tab layouts, Lists, Page styles)
+//!   and one of it;
 //!   New and Delete. The tab opens on the caret's paragraph style and
 //!   follows the caret until the person chooses another; opening the tab
 //!   again goes back to the caret's.
@@ -36,7 +37,7 @@ use super::format::{
 
 /// The kinds the Style tab shows, in the order its list offers them: each
 /// what it's called as a kind and as one of it, and its name in commands.
-const KINDS: [(StyleKind, &str, &str, &str); 6] = [
+const KINDS: [(StyleKind, &str, &str, &str); 7] = [
     (
         StyleKind::Paragraph,
         "Paragraph styles",
@@ -53,6 +54,7 @@ const KINDS: [(StyleKind, &str, &str, &str); 6] = [
     (StyleKind::Colour, "Colours", "Colour", "colour"),
     (StyleKind::Tabs, "Tab layouts", "Layout", "tabs"),
     (StyleKind::List, "Lists", "List", "list"),
+    (StyleKind::Page, "Page styles", "Page style", "page"),
 ];
 
 /// What a new style or part of each kind is called, before it's renamed.
@@ -63,7 +65,8 @@ fn new_name(kind: StyleKind) -> &'static str {
         StyleKind::Face => "New Face",
         StyleKind::Colour => "New Colour",
         StyleKind::Tabs => "New Tab Layout",
-        StyleKind::List | StyleKind::Page => "New List",
+        StyleKind::List => "New List",
+        StyleKind::Page => "New Page Style",
     }
 }
 
@@ -264,9 +267,6 @@ impl Editor {
         let Some(kind) = self.document.style(id).map(|s| s.kind) else {
             return;
         };
-        if kind == StyleKind::Page {
-            return;
-        }
         self.showing.chosen = Some(id);
         self.showing.kind = Some(kind);
         // A face's screen shows each family in itself, so the families
@@ -488,6 +488,21 @@ impl Editor {
                         props.insert(keys::MARKER_GAP.to_string(), Value::Int(look.gap));
                     }
                 },
+            }
+        }
+        // A page style based on none gives its page whole: the size and
+        // margins most pages have.
+        if kind == StyleKind::Page && from.is_none() {
+            let page = self.sheet.settled_page();
+            for (key, value) in [
+                (keys::PAGE_WIDTH, page.width),
+                (keys::PAGE_HEIGHT, page.height),
+                (keys::MARGIN_TOP, page.top),
+                (keys::MARGIN_BOTTOM, page.bottom),
+                (keys::MARGIN_LEFT, page.left),
+                (keys::MARGIN_RIGHT, page.right),
+            ] {
+                props.insert(key.to_string(), Value::Int(value));
             }
         }
         props.insert(keys::NAME.to_string(), Value::Text(name.clone()));
@@ -826,7 +841,8 @@ impl Editor {
                 StyleKind::Face => self.face_screen(id, writable),
                 StyleKind::Colour => self.colour_screen(id, writable),
                 StyleKind::Tabs => self.layout_screen(id, writable),
-                StyleKind::List | StyleKind::Page => self.list_screen(id, writable),
+                StyleKind::List => self.list_screen(id, writable),
+                StyleKind::Page => self.page_screen(id, writable),
             }),
         }
         InspectorTab {
@@ -943,6 +959,10 @@ impl Editor {
     /// its paragraph does, while its field says it's not set. And whether
     /// the style sets it itself.
     fn source_note(&self, style: ObjectId, key: &str, defaults: bool) -> (String, bool) {
+        let page = self
+            .document
+            .style(style)
+            .is_some_and(|s| s.kind == StyleKind::Page);
         match find(&self.document, Some(style), key, defaults, &valid(key)) {
             Some((_, source)) => match source.level {
                 Level::Style(s) if s == style => ("this style".to_string(), true),
@@ -951,6 +971,8 @@ impl Editor {
                 Level::Direct | Level::Program => ("xWorks".to_string(), false),
             },
             None if defaults => ("xWorks".to_string(), false),
+            // A page style's chain ends in nothing, as a character style's.
+            None if page => ("not set".to_string(), false),
             None => ("the paragraph's".to_string(), false),
         }
     }
@@ -1279,6 +1301,58 @@ impl Editor {
             ),
             set("Tab stops", keys::TABS, choice(tab_choices, tab_selected)),
         ];
+        // Where its paragraphs start a page: as Book's chapters start on a
+        // right-hand page (M3's W2).
+        let pages: Vec<(ObjectId, String)> = self
+            .sheet
+            .pages
+            .iter()
+            .filter_map(|p| p.id)
+            .map(|p| (p, name_of(&self.document, p)))
+            .collect();
+        let side = style.page_break.map_or("none", |s| s.code());
+        let mut page_styles = vec![Choice::new(Arg::Int(0), "Next style")];
+        page_styles.extend(
+            pages
+                .iter()
+                .map(|(p, name)| Choice::new(id_arg(*p), name.clone())),
+        );
+        let mut page_break = vec![set(
+            "Starts",
+            keys::PAGE_BREAK,
+            choice(
+                super::pages::STARTS
+                    .iter()
+                    .map(|(code, label)| Choice::new(Arg::Text(code.to_string()), *label))
+                    .collect(),
+                super::pages::STARTS
+                    .iter()
+                    .position(|(code, _)| *code == side),
+            ),
+        )];
+        // Its page style and numbers, where its paragraphs start a page.
+        if style.page_break.is_some() {
+            page_break.push(set(
+                "In",
+                keys::PAGE_BREAK_STYLE,
+                choice(
+                    page_styles,
+                    match style.page_break_style {
+                        None => Some(0),
+                        Some(s) => pages.iter().position(|(p, _)| *p == s).map(|i| i + 1),
+                    },
+                ),
+            ));
+            page_break.push(set(
+                "Restart at",
+                keys::PAGE_BREAK_NUMBER,
+                ControlKind::Text {
+                    value: style
+                        .page_break_number
+                        .map_or_else(String::new, |n| n.to_string()),
+                },
+            ));
+        }
         // The stylesheet: where it came from, and what can be done with it.
         let origin = match &self.sheet.origin {
             Some((name, version)) => format!("{name}, version {version}"),
@@ -1323,8 +1397,197 @@ impl Editor {
                 rows: paragraph,
             },
             Section {
+                title: "Page break".to_string(),
+                rows: page_break,
+            },
+            Section {
                 title: "Stylesheet".to_string(),
                 rows: sheet,
+            },
+        ]
+    }
+
+    /// The screen of page style `id` (M3's W2): its name, the page style
+    /// it's based on and the one that follows it, which is its own, and
+    /// what starts pages in it; its pages' size, sides and numbers, and
+    /// its margins, inside and outside where it mirrors them, each with
+    /// where it comes from along its chain.
+    fn page_screen(&self, id: ObjectId, writable: bool) -> Vec<Section> {
+        let unit = self.res.settings.units();
+        let sid = id_arg(id);
+        let page = self
+            .sheet
+            .page_index(id)
+            .and_then(|k| self.sheet.pages.get(k).copied());
+        let all = self.all_of(StyleKind::Page);
+        let bases: Vec<ObjectId> = all
+            .iter()
+            .copied()
+            .filter(|&b| b != id && !self.document.chain(b).contains(&id))
+            .collect();
+        let mut base_choices = vec![Choice::new(Arg::Int(0), "Nothing")];
+        base_choices.extend(
+            bases
+                .iter()
+                .map(|&b| Choice::new(id_arg(b), name_of(&self.document, b))),
+        );
+        let base = self.document.style(id).and_then(|s| s.base);
+        let base_selected = match base {
+            None => Some(0),
+            Some(b) => bases.iter().position(|&x| x == b).map(|i| i + 1),
+        };
+        // What follows it is its own, never its base's: itself if unset.
+        let next = match self
+            .document
+            .style(id)
+            .and_then(|s| s.props.get(keys::NEXT_PAGE))
+        {
+            Some(Value::Ref(n)) if all.contains(n) => *n,
+            _ => id,
+        };
+        let next_row = row(
+            "Then",
+            vec![control(
+                "style-set",
+                vec![sid.clone(), Arg::Text(keys::NEXT_PAGE.to_string())],
+                writable,
+                choice(
+                    all.iter()
+                        .map(|&p| Choice::new(id_arg(p), name_of(&self.document, p)))
+                        .collect(),
+                    all.iter().position(|&p| p == next),
+                ),
+            )],
+        );
+        // What starts pages in it: the paragraph styles that name it, and
+        // the document's first page.
+        let mut starts: Vec<String> = Vec::new();
+        if self.sheet.page().id == Some(id) {
+            starts.push("the first page".to_string());
+        }
+        starts.extend(
+            self.sheet
+                .paragraph
+                .iter()
+                .filter(|s| s.page_break.is_some() && s.page_break_style == Some(id))
+                .map(|s| s.name.clone()),
+        );
+        let mut own = vec![
+            row(
+                "Name",
+                vec![control(
+                    "style-rename",
+                    vec![sid.clone()],
+                    writable,
+                    ControlKind::Text {
+                        value: name_of(&self.document, id),
+                    },
+                )],
+            ),
+            row(
+                "Based on",
+                vec![control(
+                    "style-base",
+                    vec![sid.clone()],
+                    writable,
+                    choice(base_choices, base_selected),
+                )],
+            ),
+            next_row,
+            row(
+                "Started by",
+                vec![note(&if starts.is_empty() {
+                    "the page style before it".to_string()
+                } else {
+                    starts.join(", ")
+                })],
+            ),
+        ];
+        if page.is_none() {
+            own.push(row(
+                "",
+                vec![note(
+                    "It doesn't give a whole page: set its size and margins, or base it on one",
+                )],
+            ));
+        }
+        let length_row = |label: &str, key: &str, value: i64| {
+            self.value_row(
+                id,
+                label,
+                key,
+                "style-set",
+                ControlKind::Length {
+                    value: Some(Length { value, unit }),
+                    prefix: String::new(),
+                    plain: false,
+                },
+                false,
+            )
+        };
+        let p = page.unwrap_or_else(|| self.sheet.page());
+        let pages = vec![
+            length_row("Width", keys::PAGE_WIDTH, p.width),
+            length_row("Height", keys::PAGE_HEIGHT, p.height),
+            self.value_row(
+                id,
+                "Sides",
+                keys::MIRRORED,
+                "style-option",
+                choice(
+                    vec![
+                        Choice::new(Arg::Text("off".to_string()), "Alike"),
+                        Choice::new(Arg::Text("on".to_string()), "Mirrored"),
+                    ],
+                    Some(usize::from(p.mirrored)),
+                ),
+                false,
+            ),
+            self.value_row(
+                id,
+                "Numbers",
+                keys::PAGE_NUMBERS,
+                "style-set",
+                choice(
+                    super::pages::NUMBERINGS
+                        .iter()
+                        .map(|n| {
+                            Choice::new(
+                                Arg::Text(n.code().to_string()),
+                                super::pages::numbering_label(*n),
+                            )
+                        })
+                        .collect(),
+                    super::pages::NUMBERINGS
+                        .iter()
+                        .position(|n| *n == p.numbers),
+                ),
+                false,
+            ),
+        ];
+        let (left, right) = if p.mirrored {
+            ("Inside", "Outside")
+        } else {
+            ("Left", "Right")
+        };
+        let margins = vec![
+            length_row("Top", keys::MARGIN_TOP, p.top),
+            length_row("Bottom", keys::MARGIN_BOTTOM, p.bottom),
+            length_row(left, keys::MARGIN_LEFT, p.left),
+            length_row(right, keys::MARGIN_RIGHT, p.right),
+        ];
+        vec![
+            Section {
+                title: "Page style".to_string(),
+                rows: own,
+            },
+            Section {
+                title: "Pages".to_string(),
+                rows: pages,
+            },
+            Section {
+                title: "Margins".to_string(),
+                rows: margins,
             },
         ]
     }

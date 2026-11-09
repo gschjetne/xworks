@@ -696,8 +696,26 @@ impl Editor {
     /// it: a number, which for a face, a colour or a tab layout names the
     /// part, 0 none; or text.
     fn set_style_value(&mut self, style: ObjectId, key: &str, value: &Arg) {
-        let refers = [keys::FONT, keys::COLOR, keys::TABS].contains(&key);
+        let refers = [
+            keys::FONT,
+            keys::COLOR,
+            keys::TABS,
+            keys::NEXT_PAGE,
+            keys::PAGE_BREAK_STYLE,
+        ]
+        .contains(&key);
         let value = match value {
+            // A number pages restart at, typed; nothing, or 0, goes on.
+            Arg::Text(t) if key == keys::PAGE_BREAK_NUMBER => match t.trim() {
+                "" => Some(Value::Int(0)),
+                typed => match typed.parse::<i64>() {
+                    Ok(n) => Some(Value::Int(n)),
+                    Err(_) => {
+                        self.message = "Type the number pages restart at, or nothing".to_string();
+                        return;
+                    }
+                },
+            },
             Arg::Int(n) if refers => u64::try_from(*n)
                 .ok()
                 .filter(|&n| n > 0)
@@ -718,6 +736,14 @@ impl Editor {
             && !valid(key)(v)
         {
             self.message = format!("That isn't a {key} a style can have");
+            return;
+        }
+        // A page style's size and margins leave room on the page.
+        if let Some(Value::Int(n)) = &value
+            && PAGE_KEYS.contains(&key)
+            && !self.page_fits(style, &[(key, *n)])
+        {
+            self.message = "That leaves no room on the page".to_string();
             return;
         }
         let name = name_of(&self.document, style);
@@ -764,22 +790,26 @@ impl Editor {
         );
     }
 
-    /// The document's page style, its first.
+    /// The page style the Page tab edits: the one chosen there, or the
+    /// caret's page's (`pages`).
     fn page_style_id(&self) -> Option<ObjectId> {
-        self.document.styles().iter().copied().find(|&id| {
-            self.document
-                .style(id)
-                .is_some_and(|s| s.kind == StyleKind::Page)
+        self.page_tab_style().or_else(|| {
+            self.document.styles().iter().copied().find(|&id| {
+                self.document
+                    .style(id)
+                    .is_some_and(|s| s.kind == StyleKind::Page)
+            })
         })
     }
 
-    /// Sets the page style's `values`, where they leave room on the page.
-    fn set_page(&mut self, values: &[(&str, i64)]) {
-        let Some(page) = self.page_style_id() else {
-            self.message = "The document has no page style".to_string();
-            return;
-        };
-        let mut check = self.sheet.page();
+    /// Whether page style `page` with `values` for its size and margins
+    /// leaves room on the page, each value within its limits.
+    fn page_fits(&self, page: ObjectId, values: &[(&str, i64)]) -> bool {
+        let mut check = self
+            .sheet
+            .page_index(page)
+            .and_then(|k| self.sheet.pages.get(k).copied())
+            .unwrap_or_else(|| self.sheet.page());
         for (key, value) in values {
             match *key {
                 keys::PAGE_WIDTH => check.width = *value,
@@ -791,7 +821,17 @@ impl Editor {
             }
         }
         let fits = values.iter().all(|(k, v)| valid(k)(&Value::Int(*v)));
-        if !fits || check.body_width() < 10 * MILLIMETRE || check.body_height() < 10 * MILLIMETRE {
+        fits && check.body_width() >= 10 * MILLIMETRE && check.body_height() >= 10 * MILLIMETRE
+    }
+
+    /// Sets the Page tab's page style's `values`, where they leave room
+    /// on the page.
+    fn set_page(&mut self, values: &[(&str, i64)]) {
+        let Some(page) = self.page_style_id() else {
+            self.message = "The document has no page style".to_string();
+            return;
+        };
+        if !self.page_fits(page, values) {
             self.message = "That leaves no room on the page".to_string();
             return;
         }
@@ -806,6 +846,16 @@ impl Editor {
         self.commit("Page", ops, false);
     }
 }
+
+/// A page style's size and margins, as properties.
+const PAGE_KEYS: [&str; 6] = [
+    keys::PAGE_WIDTH,
+    keys::PAGE_HEIGHT,
+    keys::MARGIN_TOP,
+    keys::MARGIN_BOTTOM,
+    keys::MARGIN_LEFT,
+    keys::MARGIN_RIGHT,
+];
 
 /// The page sizes the Page tab offers, with their widths and heights.
 pub(super) const PAGE_SIZES: [(&str, i64, i64); 4] = [

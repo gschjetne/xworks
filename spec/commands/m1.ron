@@ -207,10 +207,22 @@
         (id: "tab-stop-leader", title: "Set a Tab Stop's Leader", arg: Some(List)),
         (id: "tab-stop-remove", title: "Remove a Tab Stop", arg: Some(Int)),
         // The page's size, by name, and a margin, by side ("top",
-        // "bottom", "left" or "right") and length: the document's page
-        // style's.
+        // "bottom", "left" or "right") and length: those of the page style
+        // the Page tab edits, the caret's page's unless another is chosen
+        // there, by ID, 0 for the caret's page's (M3's W2).
         (id: "page-size", title: "Page Size", arg: Some(Text)),
         (id: "page-margin", title: "Page Margin", arg: Some(List)),
+        (id: "page-tab-style", title: "Edit a Page Style", arg: Some(Int)),
+        // The selected paragraphs' own page break (M3's W2, review
+        // dkvf0b3a): whether they start a page and which ("none", "page",
+        // "right" or "left"), or "style" for their style's, the paragraphs'
+        // own taken away whole; its page style, by ID or name, 0 for the
+        // one that follows; whether the numbers go on or restart
+        // ("continue" or "restart"), and from what, typed.
+        (id: "page-break-side", title: "Page Break", arg: Some(Text)),
+        (id: "page-break-style", title: "Page Break's Page Style", arg: Some(Int)),
+        (id: "page-break-numbers", title: "Page Break's Numbers", arg: Some(Text)),
+        (id: "page-break-number", title: "Restart Page Numbers At", arg: Some(Text)),
         // The inspector's Style tab: a style's value set, by the style's
         // ID, the key and the value; a style's on-or-off value turned
         // over; a value let go, so the style takes it from up its chain;

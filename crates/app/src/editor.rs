@@ -23,6 +23,7 @@ mod file;
 mod format;
 mod links;
 mod markdown;
+mod pages;
 mod part;
 mod pictures;
 mod recording;
@@ -341,6 +342,9 @@ pub struct Editor {
     markdown: Option<Box<markdown::Markdown>>,
     /// What the inspector's Style tab shows.
     showing: screens::Showing,
+    /// The page style the inspector's Page tab edits, if one was chosen
+    /// there; otherwise the style of the page the caret is on.
+    page_tab: Option<ObjectId>,
     /// Pictures from an `.xw` file a paste into a Markdown file brings,
     /// while it's made: the file can't keep them, so they wait with the
     /// question whether it becomes an `.xw` file, which then keeps them.
@@ -528,6 +532,7 @@ impl Editor {
             version: None,
             markdown: None,
             showing: screens::Showing::default(),
+            page_tab: None,
             pasted_pictures: Vec::new(),
         };
         editor.named = !editor.auto_named();
@@ -2455,11 +2460,11 @@ impl Editor {
             "save-stylesheet" => self.document.sheet().is_some() && self.res.own.folder().is_some(),
             "update-stylesheet" => writable && self.newer_stylesheet().is_some(),
             "style-set" | "style-toggle" | "style-reset" | "style-base" | "style-rename"
-            | "page-size" | "page-margin" | "style-new" | "style-delete" | "style-option"
-            | "colour-set" | "layout-stop-add" | "layout-stop-place" | "layout-stop-kind"
-            | "layout-stop-leader" | "layout-stop-remove" | "list-level" | "list-definition" => {
-                writable
-            }
+            | "page-size" | "page-margin" | "page-break-side" | "page-break-style"
+            | "page-break-numbers" | "page-break-number" | "style-new" | "style-delete"
+            | "style-option" | "colour-set" | "layout-stop-add" | "layout-stop-place"
+            | "layout-stop-kind" | "layout-stop-leader" | "layout-stop-remove" | "list-level"
+            | "list-definition" => writable,
             _ if id.starts_with("language-") || id.starts_with("align-") => writable,
             _ => true,
         };

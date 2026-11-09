@@ -366,7 +366,10 @@ impl Editor {
         }
         let int = |i: usize| args.get(i).and_then(Arg::int);
         let text = |i: usize| args.get(i).and_then(Arg::text);
-        if self.screen_command(id, args) || self.style_command(id, args) {
+        if self.screen_command(id, args)
+            || self.style_command(id, args)
+            || self.page_command(id, args)
+        {
             return Vec::new();
         }
         match id {
@@ -767,71 +770,9 @@ impl Editor {
         let stop_sections =
             stop_sections(&stops, self.stops_shift(), unit, writable, "tab-stop", &[]);
 
-        // The page: the document's page style, its size and margins
-        // (project owner, 2026-10-24, review 30dmn1js).
-        let page = &self.sheet.page();
-        let sizes = super::styling::PAGE_SIZES;
-        let page_writable = writable && self.document.sheet().is_some();
-        let size = sizes.iter().position(|(_, w, h)| {
-            (w - page.width).abs() < MILLIMETRE && (h - page.height).abs() < MILLIMETRE
-        });
-        let margin = |label: &str, side: &str, value: i64| {
-            control(
-                "page-margin",
-                vec![Arg::Text(side.to_string())],
-                page_writable,
-                ControlKind::Length {
-                    value: length(value, unit),
-                    prefix: label.to_string(),
-                    plain: false,
-                },
-            )
-        };
-        let page_tab = InspectorTab {
-            title: "Page".to_string(),
-            sections: vec![
-                Section {
-                    title: "Page".to_string(),
-                    rows: vec![Row {
-                        label: "Size".to_string(),
-                        controls: vec![control(
-                            "page-size",
-                            Vec::new(),
-                            page_writable,
-                            ControlKind::Choice {
-                                selected: size,
-                                choices: sizes
-                                    .iter()
-                                    .map(|(name, ..)| {
-                                        Choice::new(Arg::Text(name.to_string()), name.to_string())
-                                    })
-                                    .collect(),
-                                plain: false,
-                            },
-                        )],
-                    }],
-                },
-                Section {
-                    title: "Margins".to_string(),
-                    rows: vec![
-                        Row {
-                            label: "Top".to_string(),
-                            controls: vec![
-                                margin("↑", "top", page.top),
-                                margin("↓", "bottom", page.bottom),
-                            ],
-                        },
-                        Row {
-                            label: "Sides".to_string(),
-                            controls: vec![
-                                margin("←", "left", page.left),
-                                margin("→", "right", page.right),
-                            ],
-                        },
-                    ],
-                },
-            ],
-        };
+        // The page: where the paragraph starts one, and the page style the
+        // tab edits (M3's W2).
+        let page_tab = self.page_tab();
         let mut paragraph_rows = vec![style_row, align_row, spacing_row, line_row];
         paragraph_rows.extend(self.list_row());
         let mut text_sections = vec![
