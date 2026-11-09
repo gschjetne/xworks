@@ -410,6 +410,9 @@ fn notes_written_afresh_read_back_the_same() {
         "[^a]: A, with one inside.\n\n    [^b]: Inside.\n\nOne[^a] two[^b].\n\n[^b]: B.\n",
         // A definition kept in a quote, a blank line after it.
         "> One.\n>\n> [^x]: Kept, and\nlazy.\n>\n> Two[^1].\n>\n> [^1]: First.\n",
+        // HTML left open at the end, which would take a definition after it
+        // in.
+        "One[^1].\n\n[^1]: First.\n\n<!-- left open\n\nto the end\n",
     ] {
         let read = markdown_read(text);
         let written = markdown::File::empty(None)
@@ -423,6 +426,16 @@ fn notes_written_afresh_read_back_the_same() {
             String::from_utf8_lossy(&written)
         );
     }
+    // A new note in a file that ends in HTML left open, written in place.
+    let mut read = markdown_read("One.\n\n<!-- left open\n");
+    let mut document = read.document.clone();
+    let (id, _) = paragraph_with(&document, "One");
+    let op = story::note_op(&mut document, id, 3, Props::new(), None, None, "New.");
+    document.apply(&op).unwrap();
+    assert_eq!(
+        write(&mut read, &document).unwrap(),
+        "One[^1].\n\n[^1]: New.\n\n<!-- left open\n"
+    );
     let read = markdown_read(
         "[^b]: Inside.\n\nOne[^a] two[^b].\n\n[^a]: A, with one inside.\n\n    [^b]: Inside.\n\n[^b]: B.\n",
     );

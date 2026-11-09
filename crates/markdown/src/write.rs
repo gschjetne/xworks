@@ -526,6 +526,13 @@ impl<'a> Writer<'a> {
         if self.open.iter().any(|o| o.frame == Frame::Note) {
             return None;
         }
+        let top = self.open.last()?;
+        if top.frame == Frame::Root
+            && top.next + 1 == top.children.len()
+            && let Some(note) = self.note_before_open_end(child)
+        {
+            return Some(note);
+        }
         let p = self.document.paragraph(child)?;
         if p.props.get(keys::SOURCE) != Some(&Value::Text("footnote".to_string())) {
             return None;
@@ -538,6 +545,30 @@ impl<'a> Writer<'a> {
                 fold(l) == label && !self.emitted.contains(note) && self.document.is_note(**note)
             })
             .map(|(&note, _)| note)
+    }
+
+    /// The first note not yet written, if `child`, the story's last block,
+    /// is HTML kept as written that takes in what follows it, as a comment
+    /// left open: a definition written after it would be its text.
+    fn note_before_open_end(&self, child: ObjectId) -> Option<ObjectId> {
+        let p = self.document.paragraph(child)?;
+        if p.props.get(keys::SOURCE) != Some(&Value::Text("html".to_string())) {
+            return None;
+        }
+        let probe = format!("{}\n\nx\n", p.text.replace('\u{2028}', "\n"));
+        let ends = pulldown_cmark::Parser::new_ext(&probe, crate::OPTIONS).any(|e| {
+            matches!(
+                e,
+                pulldown_cmark::Event::Start(pulldown_cmark::Tag::Paragraph)
+            )
+        });
+        if ends {
+            return None;
+        }
+        self.document
+            .subtree(self.document.root())
+            .into_iter()
+            .find(|&id| self.document.is_note(id) && !self.emitted.contains(&id))
     }
 
     /// Opens note `note`'s definition as a block of the innermost
@@ -800,7 +831,10 @@ impl<'a> Writer<'a> {
                 // for a note's definition between them.
                 && !(list_marker(c).is_some()
                     && list_marker(c) == list_marker(before)
-                    && !self.defined_between(before, c));
+                    && !self.defined_between(before, c))
+                // HTML left open at the end, with a note's definition to
+                // go before it.
+                && !(end + 1 == top.children.len() && self.note_before_open_end(c).is_some());
             if !fits {
                 break;
             }
