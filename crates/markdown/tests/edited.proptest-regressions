@@ -1,0 +1,8 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 9422d3ca7251a263ef281b9eb1f4bf9e7a312315403596634d2438aca8e110e1 # shrinks to text = "x one\n\nx one\n\n# x[^2]\n\n- x[^2]\n- x one\n\n[^2]: x one\n", edits = [[93, 0, 0, 0], [126, 0, 0, 0], [8, 122, 17, 0], [71, 0, 0, 0]]
+cc a717509d2ae162f5fe344e385d84207a7bb17063d397121363441cc5a8debc49 # shrinks to text = "x one\n\nx one\n\n[^1]: x[^1] five.[^2]\n", edits = [[24, 53, 0, 10], [203, 3, 0, 0], [8, 134, 0, 0], [200, 103, 19, 0]]

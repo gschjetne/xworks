@@ -201,6 +201,8 @@ pub(crate) struct Cache {
     pub made: HashMap<ObjectId, Made>,
     /// The notes' labels it wrote, and the notes in reading order.
     pub labels: Arc<Labels>,
+    /// The definitions text it read back could name.
+    pub definitions: Vec<(Option<String>, String)>,
     /// The work it did.
     #[cfg_attr(not(test), allow(dead_code, reason = "the tests read it"))]
     pub work: Work,
@@ -252,18 +254,31 @@ impl File {
             out: String::new(),
             open: Vec::new(),
             definitions: std::cell::OnceCell::new(),
-            last: cache.as_ref(),
+            last: None,
             made: HashMap::new(),
             labels,
             notes: Vec::new(),
             emitted: HashSet::new(),
             work: Cell::new(work),
         };
+        // The blocks the last writing made are written as it made them only
+        // where what writing them read besides is as it was: the notes'
+        // labels, which marks are written with and text read back takes,
+        // and the definitions it may name. A note inserted or deleted, or
+        // a definition edited, has them written afresh. The definitions
+        // are found once for every writing, kept with what it made.
+        let definitions = writer.definitions();
+        let last = cache.as_ref().filter(|c| {
+            (Arc::ptr_eq(&c.labels, &writer.labels) || c.labels.of == writer.labels.of)
+                && c.definitions == definitions
+        });
+        writer.last = last;
         let written = writer.run();
-        let (out, made, labels, work) = (
+        let (out, made, labels, definitions, work) = (
             std::mem::take(&mut writer.out),
             std::mem::take(&mut writer.made),
             std::mem::take(&mut writer.labels),
+            writer.definitions.take().unwrap_or_default(),
             writer.work.get(),
         );
         drop(writer);
@@ -273,6 +288,7 @@ impl File {
                     document: document.clone(),
                     made,
                     labels,
+                    definitions,
                     work,
                 });
                 let mut bytes = Vec::with_capacity(out.len() + 3);
@@ -516,7 +532,9 @@ fn labels(document: &Document, taken: &HashSet<String>) -> Labels {
     }
     out.numbered = true;
     // The labels in what's kept as written: definitions, and references
-    // repeated or to nothing.
+    // repeated or to nothing; and every `[^label]` in it, as a definition
+    // of its label would make one a reference, as text typed into a
+    // definition kept as written may be.
     let mut kept: HashSet<String> = HashSet::new();
     for &id in &all {
         if let Some(p) = document.paragraph(id)
@@ -525,6 +543,10 @@ fn labels(document: &Document, taken: &HashSet<String>) -> Labels {
                 || p.runs.iter().any(|r| r.props.contains_key(keys::SOURCE)))
         {
             kept.extend(read::footnote_labels(&p.text));
+            kept.extend(p.text.match_indices("[^").filter_map(|(at, _)| {
+                let rest = &p.text[at + 2..];
+                rest.find(']').map(|end| fold(&rest[..end]))
+            }));
         }
     }
     let mut n = 1u64;
