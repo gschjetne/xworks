@@ -154,6 +154,10 @@ fn untouched_footnotes_are_written_back_byte_for_byte() {
         "One[^a\u{1}b].\n\n[^a\u{1}b]: Odd.\n",
         // Two definitions on a line, neither a note's.
         "[^q]:[^label]: Two on a line.\n\nAfter.\n",
+        // A quote or a list starting on the label's line (the fuzz target
+        // found one).
+        "One[^a].\n\n[^a]: > Quoted\n> on.\n",
+        "One[^a].\n\n[^a]: - an item\n",
         // A definition before HTML left open at the end, where it was
         // (the fuzz target found it).
         "One[^1].\n\n[^1]: First.\n   \n\n \n<!-- left open\n\n",
@@ -429,6 +433,8 @@ fn notes_written_afresh_read_back_the_same() {
         // found it).
         "[^q]:[^label]: Two on a line.\n\nAfter.\n",
         "One[^a].\n\n> [^q]:[^a]: Two on a line.\n",
+        "One[^a].\n\n[^a]: > Quoted\n> on.\n",
+        "One[^a] two[^b].\n\n[^a]: - an item\n\n[^b]: >\n> [^q]: In a quote.\n",
         // HTML left open at the end, which would take a definition after it
         // in.
         "One[^1].\n\n[^1]: First.\n\n<!-- left open\n\nto the end\n",

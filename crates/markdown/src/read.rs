@@ -1370,7 +1370,12 @@ impl<'a> Builder<'a> {
         let line = self.index.start(range.start);
         let cursor = match kind {
             FrameKind::Item => item_content(self.text, range.start),
-            _ => line,
+            // Not before what the container around it has read: a note's
+            // label, where a quote starts on its line.
+            _ => {
+                let around = self.stack.last().map_or(0, |f| f.cursor);
+                line.max(around.min(range.start))
+            }
         };
         let on_line = match kind {
             FrameKind::Item => first_of.with(id),
