@@ -16,7 +16,8 @@
 //! - **Opening a 500-page report**, **keystroke to glyph**, **scrolling**
 //!   and **saving after a small edit**: in this process, with the app's
 //!   window, its chrome and all, on a report it makes from the sample
-//!   document. Frames are
+//!   document, a footnote at the end of every fifth paragraph (M3's W4).
+//!   Frames are
 //!   drawn as the shell draws them, in a window of the shell's size (times
 //!   `--scale`, for a display that scales): with render-gpu on a hardware
 //!   GPU, or render-cpu where the GPU is software or missing, into the
