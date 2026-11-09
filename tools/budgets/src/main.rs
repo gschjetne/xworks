@@ -49,6 +49,7 @@ use store::{Entry, Store};
 #[derive(Deserialize)]
 struct Spec {
     report_pages: usize,
+    report_notes: usize,
     budgets: Vec<Budget>,
 }
 
@@ -156,8 +157,9 @@ fn main() -> anyhow::Result<()> {
         ];
     }
     let path = scratch.join("report.xw");
-    let (paragraphs, pages) = report(&root, &res, &path, spec.report_pages)?;
-    println!("budgets: a report of {pages} pages, {paragraphs} paragraphs");
+    let (paragraphs, pages, notes) =
+        report(&root, &res, &path, spec.report_pages, spec.report_notes)?;
+    println!("budgets: a report of {pages} pages, {paragraphs} paragraphs, {notes} footnotes");
     println!("budgets: frames drawn by {}", frames.by());
     measured.extend(in_editor(&res, &path, &mut frames, runs)?);
     measured.push(saving(&path)?);
@@ -503,37 +505,58 @@ fn resident_kb(pid: u32) -> Option<u64> {
 }
 
 /// Makes the report at `path`: the sample document repeated until it fills
-/// `pages` automatic pages. Returns its paragraphs and pages.
+/// `pages` automatic pages, every `noted`th paragraph ending in a
+/// footnote's mark. Returns its paragraphs, pages and footnotes.
 fn report(
     root: &Path,
     res: &Resources,
     path: &Path,
     pages: usize,
-) -> anyhow::Result<(usize, usize)> {
+    noted: usize,
+) -> anyhow::Result<(usize, usize, usize)> {
     let sample = std::fs::read_to_string(root.join("spec/documents/m1-sample.ron"))?;
     let sample: Vec<(String, Vec<(String, Props)>)> = ron::from_str(&sample)?;
     // The sample holds Chinese, whose fonts load on demand.
     res.load_on_demand()?;
-    let count = |copies: usize| {
+    let count = |copies: usize| -> anyhow::Result<_> {
         let all: Vec<_> = sample
             .iter()
             .cycle()
             .take(sample.len() * copies)
             .cloned()
             .collect();
-        let document = story::document(&res.stylesheets[0], &all);
+        let mut document = story::document(&res.stylesheets[0], &all);
+        let style = story::style_named(&document, "Note Text");
+        let mut notes = 0;
+        for (k, id) in document.paragraphs().into_iter().enumerate() {
+            if noted == 0 || k % noted != noted - 1 {
+                continue;
+            }
+            let len = document.paragraph(id).map_or(0, |p| p.len());
+            let op = story::note_op(
+                &mut document,
+                id,
+                len,
+                Props::new(),
+                None,
+                style,
+                "A note of the report, at the foot of the page its mark is on.",
+            );
+            document.apply(&op)?;
+            notes += 1;
+        }
         let sheet = &res.program;
         let laid = canvas::automatic(&document, sheet, res.fonts());
-        (all, document, laid.pages.len())
+        Ok((all, document, laid.pages.len(), notes))
     };
     // Twenty copies say how many pages a copy fills.
-    let (_, _, twenty) = count(20);
+    let (_, _, twenty, _) = count(20)?;
     let mut copies = (pages * 20).div_ceil(twenty.max(1));
     loop {
-        let (all, document, made) = count(copies);
+        let (all, document, made, notes) = count(copies)?;
         if made >= pages {
             Store::create(path, &document, "story")?;
-            return Ok((all.len(), made));
+            return Ok((all.len(), made, notes));
         }
         copies += 1;
     }

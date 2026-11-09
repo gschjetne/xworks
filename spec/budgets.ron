@@ -7,6 +7,9 @@
     // The report that "Open a 500-page report" opens: the sample document
     // repeated until it fills this many automatic pages.
     report_pages: 500,
+    // With a footnote on every so many of its paragraphs, at the end of
+    // the paragraph, as M3's exit asks of the report (M3's W4).
+    report_notes: 5,
     budgets: [
         (
             id: "cold-start",
