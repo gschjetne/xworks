@@ -1613,37 +1613,38 @@ impl<'a> Builder<'a> {
                     p.text.push_str(&html);
                 }
             }
-            Event::FootnoteReference(label)
-                if self.in_note == 0
-                    && self.real.contains_key(&fold(&label))
-                    && !self.marked.contains(&fold(&label))
+            Event::FootnoteReference(label) => {
+                // The paragraph it's in first, as a tight list item's,
+                // which its first text opens.
+                self.inline_at(&range);
+                let label = fold(&label);
+                let marks = self.in_note == 0
+                    && self.real.contains_key(&label)
+                    && !self.marked.contains(&label)
                     && self.para.as_ref().is_some_and(|p| {
                         p.images.is_empty()
                             && matches!(
                                 p.kind,
                                 ParaKind::Paragraph | ParaKind::Heading | ParaKind::Cell
                             )
-                    }) =>
-            {
-                // A note's mark, at its first reference (M3's W4).
-                self.inline_at(&range);
-                let label = fold(&label);
-                let note = self.note_id(&label);
-                self.marked.insert(label);
-                if let Some(p) = &self.para {
-                    self.note_marks.push((note, p.id));
-                }
-                self.push(&OBJECT.to_string(), one(keys::NOTE, Value::Ref(note)));
-            }
-            Event::FootnoteReference(_) | Event::InlineMath(_) | Event::DisplayMath(_) => {
-                self.inline_at(&range);
-                let kind = if matches!(event, Event::FootnoteReference(_)) {
-                    "footnote"
+                    });
+                if marks {
+                    // A note's mark, at its first reference (M3's W4).
+                    let note = self.note_id(&label);
+                    self.marked.insert(label);
+                    if let Some(p) = &self.para {
+                        self.note_marks.push((note, p.id));
+                    }
+                    self.push(&OBJECT.to_string(), one(keys::NOTE, Value::Ref(note)));
                 } else {
-                    "math"
-                };
+                    let source = self.text[range.clone()].to_string();
+                    self.push(&source, one(keys::SOURCE, Value::Text("footnote".into())));
+                }
+            }
+            Event::InlineMath(_) | Event::DisplayMath(_) => {
+                self.inline_at(&range);
                 let source = self.text[range.clone()].to_string();
-                self.push(&source, one(keys::SOURCE, Value::Text(kind.into())));
+                self.push(&source, one(keys::SOURCE, Value::Text("math".into())));
             }
             Event::SoftBreak => {
                 self.inline_at(&range);

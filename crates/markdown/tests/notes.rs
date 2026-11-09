@@ -401,6 +401,29 @@ fn a_note_deleted_keeps_its_definition_while_a_repeat_uses_it() {
     );
 }
 
+/// A reference that starts a tight list item, before any text opens its
+/// paragraph, is a mark as anywhere else, and its definition the note's:
+/// written back untouched byte for byte, where it was once lost, the
+/// definition taken away with a note no mark held (found by the
+/// `markdown_file` fuzz target).
+#[test]
+fn a_reference_starting_a_list_item_is_a_mark() {
+    for text in [
+        "- [^2]\n\n[^2]: Defined.\n",
+        "- One\n- [^a] two\n\n[^a]: A.\n",
+    ] {
+        let mut read = markdown_read(text);
+        let document = read.document.clone();
+        assert_eq!(notes(&document).len(), 1, "{text:?}");
+        let marked = document
+            .paragraphs()
+            .into_iter()
+            .any(|id| document.paragraph(id).unwrap().has_marks());
+        assert!(marked, "{text:?}");
+        assert_eq!(write(&mut read, &document).unwrap(), text);
+    }
+}
+
 /// Markdown can't hold an endnote, nor a note's property it hasn't, and
 /// asks rather than lose it.
 #[test]
