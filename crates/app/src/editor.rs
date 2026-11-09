@@ -1062,14 +1062,7 @@ impl Editor {
         let keep_places = kept && !afresh && self.laid.places.len() == paragraphs.len();
         let kept_places = keep_places.then(|| {
             let places = std::mem::take(&mut self.laid.places);
-            let mut again: HashSet<usize> = todo.iter().copied().collect();
-            again.extend(
-                paragraphs
-                    .iter()
-                    .enumerate()
-                    .filter(|(k, p)| places[*k].len() != p.layout.lines.len())
-                    .map(|(k, _)| k),
-            );
+            let again: HashSet<usize> = todo.iter().copied().collect();
             Kept {
                 places,
                 before: &before,
@@ -3293,18 +3286,18 @@ fn place_lines(laid: &Poured<'_>, pages: &[canvas::Filled], kept: Option<Kept<'_
         Some(k) => (k.places, k.before, k.again),
         None => (Vec::new(), &[][..], HashSet::new()),
     };
-    for (k, p) in paragraphs.iter().enumerate() {
-        if places
-            .get(k)
-            .is_none_or(|l| l.len() != p.layout.lines.len())
-        {
-            if k < places.len() {
+    if keep {
+        for (k, p) in paragraphs.iter().enumerate() {
+            if places[k].len() != p.layout.lines.len() {
                 places[k] = vec![(0, 0); p.layout.lines.len()];
-            } else {
-                places.push(vec![(0, 0); p.layout.lines.len()]);
+                again.insert(k);
             }
-            again.insert(k);
         }
+    } else {
+        places = paragraphs
+            .iter()
+            .map(|p| vec![(0, 0); p.layout.lines.len()])
+            .collect();
     }
     // The lines of `unit` of `paragraphs`, a table's row's or a
     // paragraph's, its lines `lines` placed from `y` down page `n`'s body.
