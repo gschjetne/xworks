@@ -580,3 +580,57 @@ fn notes_go_where_their_series_put_them_and_are_tagged_notes() {
     assert_eq!(title.3, Role::Heading(1));
     assert!(endnote.0 == title.0 && endnote.1 > title.1);
 }
+
+/// Footnotes numbered by page take their page's numbers where their
+/// marks land (M3's W4; review 65vs1375): in Literary, whose footnotes
+/// take symbols afresh on each page, two chapters on pages of their own,
+/// each with a footnote, mark both "*", in the text and before the note,
+/// where counting through the document would make the second "†".
+#[test]
+fn notes_numbered_by_page_take_their_pages_numbers() {
+    let literary = story::SheetSpec::parse(&spec("styles", "literary")).expect("a stylesheet");
+    let chapter = |n: &str| {
+        [
+            story::BlockSpec::Paragraph(
+                "Heading 1".into(),
+                vec![(format!("Chapter {n}"), Props::new())],
+            ),
+            story::BlockSpec::Noted(
+                "Body".into(),
+                vec![
+                    ("A sentence with a note".into(), Props::new()),
+                    ("\u{fffc}".into(), Props::new()),
+                    (".".into(), Props::new()),
+                ],
+                vec![vec![story::BlockSpec::Paragraph(
+                    "Note Text".into(),
+                    vec![(format!("The note of chapter {n}."), Props::new())],
+                )]],
+            ),
+        ]
+    };
+    let blocks: Vec<story::BlockSpec> = chapter("one").into_iter().chain(chapter("two")).collect();
+    let document = story::build(&literary, &blocks);
+    let program = StyleSheet::from_spec(&neutral());
+    let sheet = StyleSheet::of(&document, &program);
+    let pages = canvas::automatic(&document, &sheet, fonts());
+    let symbols: Vec<(usize, String)> = pages
+        .pages
+        .iter()
+        .enumerate()
+        .flat_map(|(n, page)| {
+            page.items.iter().filter_map(move |item| match item {
+                Item::Glyphs(run) if matches!(run.text.as_str(), "*" | "†") => {
+                    Some((n, run.text.clone()))
+                }
+                _ => None,
+            })
+        })
+        .collect();
+    let starred = |n: usize| symbols.iter().filter(|s| s.0 == n && s.1 == "*").count();
+    assert!(symbols.iter().all(|s| s.1 == "*"), "{symbols:?}");
+    let first = symbols.first().map(|s| s.0).expect("a mark");
+    let last = symbols.last().map(|s| s.0).expect("a mark");
+    assert!(last > first, "the chapters are on pages of their own");
+    assert_eq!((starred(first), starred(last)), (2, 2), "{symbols:?}");
+}

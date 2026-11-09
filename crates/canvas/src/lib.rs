@@ -1690,15 +1690,165 @@ pub fn pour(
         Setter::new(document, sheet, fonts, hyphenation).with_notes(notes.index.clone());
     let poured = notes.poured();
     let footnotes = footnotes(sheet, &poured);
-    let pages = paginate_with(
+    let mut pages = paginate_with(
         chain,
         blocks,
         &footnotes,
         &mut |u, set| setter.lines(paragraphs, units, u, set),
         resume,
     );
+    // Footnotes numbered by page take their pages' numbers, and the
+    // paragraphs whose marks' numbers change are laid out again with
+    // them; where that changes their lines, the pages are poured again,
+    // a few times at most, from the page the first is on.
+    for _ in 0..PAGE_NUMBERING_ROUNDS {
+        let Some(first) = numbered_by_page(
+            document,
+            sheet,
+            fonts,
+            hyphenation,
+            &pages,
+            paragraphs,
+            units,
+            blocks,
+            notes,
+        ) else {
+            break;
+        };
+        let before = pages.clone();
+        let from = resume_page(&before, blocks, first);
+        let again = from.map(|from| Resume {
+            before: &before,
+            from,
+            blocks: (first, blocks.len(), blocks.len()),
+            notes: (0, 0, 0),
+        });
+        pages = paginate_with(
+            chain,
+            blocks,
+            &footnotes,
+            &mut |u, set| setter.lines(paragraphs, units, u, set),
+            again.as_ref(),
+        );
+    }
     let was = setter.settle(chain, &pages, paragraphs, units, blocks);
     (pages, was)
+}
+
+/// How many times pouring is done again at most for footnotes numbered
+/// by page whose marks' new numbers change their paragraphs' lines.
+const PAGE_NUMBERING_ROUNDS: usize = 3;
+
+/// Gives the marks of footnotes numbered by page in `paragraphs`, poured
+/// into `pages`, their pages' numbers, each counting from the first on
+/// its page, as their series writes numbers, and the notes' own numbers
+/// before their text the same: the paragraphs whose numbers change are
+/// laid out again with them, and their blocks made again (M3's W4;
+/// project owner, review 65vs1375). Returns the first block whose lines
+/// changed, if one did, for pouring again.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "a story, laid out, and its pages"
+)]
+fn numbered_by_page(
+    document: &Document,
+    sheet: &StyleSheet,
+    fonts: &Fonts,
+    hyphenation: &text::Hyphenation,
+    pages: &[Filled],
+    paragraphs: &mut [ParagraphLayout],
+    units: &[Range<usize>],
+    blocks: &mut [Block],
+    notes: &Notes,
+) -> Option<usize> {
+    if notes.notes.is_empty() {
+        return None;
+    }
+    // Each footnote numbered by page, and its number on its mark's page.
+    let mut numbers: HashMap<ObjectId, String> = HashMap::new();
+    for page in pages {
+        let mut counts: Vec<((Option<ObjectId>, String), i64)> = Vec::new();
+        for piece in page.notes.iter().filter(|q| q.lines.start == 0) {
+            let Some(laid) = notes.notes.get(piece.note) else {
+                continue;
+            };
+            let series = document
+                .block(laid.id)
+                .map_or_else(|| sheet.footnotes(), |b| sheet.series_of(&b.props));
+            if series.restart != story::Restart::Page {
+                continue;
+            }
+            let key = (series.id, series.name.clone());
+            let n = match counts.iter_mut().find(|c| c.0 == key) {
+                Some(c) => {
+                    c.1 += 1;
+                    c.1
+                }
+                None => {
+                    counts.push((key, 1));
+                    1
+                }
+            };
+            numbers.insert(laid.id, series.numbering.number(n));
+        }
+    }
+    if numbers.is_empty() {
+        return None;
+    }
+    let mut first: Option<usize> = None;
+    for k in 0..paragraphs.len() {
+        let p = &paragraphs[k];
+        let mut place = p.place.clone();
+        if p.place.foot {
+            // A note's number before its first paragraph.
+            let Some(note) = p.place.note.filter(|_| p.marker.is_some()) else {
+                continue;
+            };
+            let Some(number) = numbers.get(&note) else {
+                continue;
+            };
+            let series = document
+                .block(note)
+                .map_or_else(|| sheet.footnotes(), |b| sheet.series_of(&b.props));
+            let marker = series.marker(number);
+            if place.marker.as_ref() == Some(&marker) {
+                continue;
+            }
+            place.marker = Some(marker);
+        } else {
+            let mut changed = false;
+            for (note, number) in &mut place.marks {
+                if let Some(now) = numbers.get(note)
+                    && now != number
+                {
+                    number.clone_from(now);
+                    changed = true;
+                }
+            }
+            if !changed {
+                continue;
+            }
+        }
+        let laid = story::lay_out_at(document, p.id, &place, sheet, fonts, hyphenation);
+        let heights =
+            |p: &ParagraphLayout| -> Vec<i64> { p.layout.lines.iter().map(|l| l.height).collect() };
+        let moved = heights(p) != heights(&laid);
+        let main = !p.place.foot;
+        paragraphs[k] = laid;
+        if main {
+            let u = units.partition_point(|r| r.end <= k);
+            if u < units.len() && units[u].contains(&k) {
+                let mut block = block(paragraphs, units, u, &sheet.blocks, &notes.index);
+                block.width = blocks[u].width;
+                block.space_before = blocks[u].space_before;
+                blocks[u] = block;
+                if moved {
+                    first = Some(first.map_or(u, |f| f.min(u)));
+                }
+            }
+        }
+    }
+    first
 }
 
 /// Where each laid-out paragraph's text, its list item's marker, and the
