@@ -52,7 +52,11 @@
 //!   [`Place::marks`]), and a mark is laid out as its number, small and
 //!   raised, in its character's place ([`Mark`]); [`note_flow`] lays a
 //!   note's blocks out as an inset under the paragraph whose mark names
-//!   it; [`note_op`] makes one.
+//!   it, as a draft shows them; [`paged`] places them as pages pour them,
+//!   footnotes after their marks' paragraphs, to go at the pages' feet
+//!   ([`foot_flow`], [`Place::foot`]), and endnotes after their section
+//!   or the document under their series' title ([`Place::title`],
+//!   [`Title`]); [`note_op`] makes one.
 //! - GitHub's strikethrough, a line through text ([`decoration`]), and
 //!   task lists, items with a box in their bullet's place
 //!   ([`Place::task`]); and Markdown a story doesn't hold, kept as it was

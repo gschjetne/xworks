@@ -3,8 +3,8 @@
 // third deleted with its mark by Backspace, as one step; a note edited
 // again by going into it from its mark; a paragraph with its notes copied
 // and pasted, its notes coming along, numbered afresh; and Undo taking the
-// paste back whole. Until W4's second part pours footnotes at the foot of
-// their pages, every note shows under its paragraph.
+// paste back whole. The footnotes go at the foot of the page, and the
+// endnote after the text, under its series' title.
 (
     size: (900, 700),
     events: [

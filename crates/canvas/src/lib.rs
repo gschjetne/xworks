@@ -1,31 +1,39 @@
 //! The canvas substrate: pages, masters and the open pasteboard, frames, and
 //! automatic pagination (docs/ARCHITECTURE.md, section 4). So far it has
-//! M1's first form, grown through M2 and M3's W2: automatic pages in a
-//! chain of page styles, the mode the word processor grows from, a story's
-//! laid-out paragraphs poured into them and drawn.
+//! M1's first form, grown through M2 and M3's W2 and W4: automatic pages in
+//! a chain of page styles, the mode the word processor grows from, a
+//! story's laid-out paragraphs poured into them with their footnotes, and
+//! drawn.
 //!
 //! - [`PageStyle`]: a page's size and margins, whether left-hand pages
 //!   mirror them, how its pages are numbered and the style that follows
 //!   it; [`Chain`] and [`Frame`], a stylesheet's page styles as pouring
 //!   takes them.
-//! - [`paginate`]: blocks of lines poured into pages of a chain of page
-//!   styles, breaking paragraphs between lines and starting pages where
-//!   breaks say ([`PageBreak`]): each page's style, number and pieces
-//!   ([`Filled`]), and where its pouring started ([`Start`]). [`blocks`]
-//!   makes them of a story's paragraphs, a table's row as one, and of its
-//!   rules across the text, Markdown's thematic breaks, a hairline each
-//!   with room around it.
+//! - [`paginate`] and [`paginate_with`]: blocks of lines poured into pages
+//!   of a chain of page styles, breaking paragraphs between lines and
+//!   starting pages where breaks say ([`PageBreak`]), with the footnotes
+//!   their lines' marks name at the pages' feet ([`Footnotes`]): each
+//!   page's style, number, pieces and notes ([`Filled`]), and where its
+//!   pouring started ([`Start`]). [`blocks`] makes them of a story's
+//!   paragraphs, a table's row as one, and of its rules across the text,
+//!   Markdown's thematic breaks, a hairline each with room around it;
+//!   [`notes`] makes the footnotes. Pouring can be taken up after an edit
+//!   from the page it can first reach ([`Resume`], [`resume_page`]).
 //! - [`pour`] and [`Setter`]: a story's laid-out paragraphs poured, those
-//!   landing on a page of another width set again at that width.
+//!   landing on a page of another width set again at that width, and the
+//!   marks of footnotes numbered by page given their pages' numbers.
 //! - [`paint_page`] and [`draw`]: a page's pieces as display lists, with
 //!   list markers and tasks' boxes, quotes' bars, code on its tint, lines
 //!   through struck text, tables' rules and rules across the text, and
 //!   the pictures in the text ([`Pictures`]), each standing on its line's
 //!   baseline with its alternative text. Rules are drawn, not text, so a
 //!   PDF has them as artifacts. Each page is labelled with its number as
-//!   printed ([`label`]).
+//!   printed ([`label`]). [`paint_notes`] draws a page's footnotes under
+//!   their rule, and a heading set over a block, as endnotes' title, is
+//!   drawn above it.
 //! - [`structure`]: the story's blocks, nested, for tagged PDF; a
-//!   paragraph of one picture alone is a figure.
+//!   paragraph of one picture alone is a figure, and a note's blocks are
+//!   a note's, after the block its mark is in.
 //! - [`automatic`] and [`automatic_with`]: a document's story poured into
 //!   automatic pages and drawn, page by page, as display lists.
 //!
@@ -55,6 +63,19 @@
 //!   again from that page's first line (project owner, 2026-11-01, review
 //!   dkvf0b3a). A paragraph's layout then depends on the widths of the
 //!   pages it falls on, besides itself, its style and its place.
+//! - Footnotes are poured with the text, in one pass (M3's W4; review
+//!   dkvf0b3a): a line goes on a page with the notes its marks name, at
+//!   the page's foot under the room for a rule, in their marks' order, the
+//!   notes taking no more of the body than their series' most. A note
+//!   starts on its mark's page; one too long for what's left is split, at
+//!   least a line on that page, which then ends, the rest going on first
+//!   at the next page's foot. A block moved on to keep with the next takes
+//!   its notes with it.
+//! - A footnote numbered by page takes its page's number where its mark
+//!   lands, and its mark's paragraph is laid out again with it (project
+//!   owner, review 65vs1375): a paragraph's layout may depend on its page
+//!   for these numbers too, and where its lines change, pages after it are
+//!   poured again, a few times at most.
 //!
 //! # What a caller may rely on
 //!
@@ -91,6 +112,24 @@
 //!   for a page's width are kept by the unit and the widths it's set at
 //!   ([`Setter`]), so a layout made for one width is never taken for
 //!   another.
+//! - **Notes go where their series put them:** every line of every
+//!   footnote is placed once, in order, at the foot of a page, the notes
+//!   in their marks' order, each starting on its mark's page, the text and
+//!   the notes within their page and the notes within their most, but for
+//!   a line forced onto a page that can't hold it (`tests/notes.rs`,
+//!   `notes_go_at_the_foot_of_their_marks_pages` and
+//!   `a_long_note_goes_on_at_the_next_pages_foot`); endnotes go after
+//!   their section or the document under their title, and every note is
+//!   tagged a note (`tests/document.rs`,
+//!   `notes_go_where_their_series_put_them_and_are_tagged_notes`), and a
+//!   footnote numbered by page takes its page's number
+//!   (`notes_numbered_by_page_take_their_pages_numbers`).
+//! - **Pouring taken up is pouring afresh:** pouring a page depends on
+//!   nothing before it but where it starts ([`Start`]), so pages poured
+//!   again after an edit, from the page it can first reach, stopping at
+//!   the first page past it that starts as one did, are the pages pouring
+//!   afresh gives (`tests/notes.rs`, `pouring_taken_up_is_pouring_afresh`,
+//!   over random documents with notes, breaks and widths).
 //! - **Pages hold their text:** a document's blocks draw within its
 //!   margins, and every glyph run and image points into the structure, so
 //!   tagged PDF and screen readers find it (`tests/document.rs`,
@@ -107,8 +146,12 @@
 //! # What it doesn't promise
 //!
 //! - Masters, headers and footers, the open pasteboard, frames, threading
-//!   stories through them, floats, footnotes and columns: they come with
-//!   Write (T1) and the canvas track.
+//!   stories through them, floats and columns: they come with Write (T1)
+//!   and the canvas track.
+//! - That a footnote is set at its page's width: it keeps the width of
+//!   the body the story was laid out for, as a rule across the text does.
+//! - That numbering by page settles in every document: pouring again for
+//!   it stops after a few rounds.
 //! - That every block is drawn at its page's width: a rule across the
 //!   text, and a code block's tint, keep the width of the body their
 //!   paragraph was first laid out for, as the paragraph's lines don't.

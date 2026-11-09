@@ -283,7 +283,9 @@ target.
   a page breaks depends only on what's before it, so an edit leaves the
   pages before it. A paragraph crossing onto a page of another width is
   set again there, so its layout depends on the widths of the pages it
-  falls on. Masters, frames and floats come with Write (T1).
+  falls on. Footnotes are poured with the text, each starting on its
+  mark's page, and pouring taken up after an edit is pouring afresh.
+  Masters, frames and floats come with Write (T1).
 - **`markdown`** (S1): Markdown files as themselves. A file untouched is
   written back byte for byte, an edit changes only what it edited, what's
   written reads back as the same story, and what Markdown can't hold is
@@ -1114,10 +1116,11 @@ owner's review; ★ marks those that need the owner's decision.
   lands on its own width, as every block of a document of one page width
   does.
 
-**What M3's W4 built, part 1** (footnotes and endnotes, before pouring;
-its plan settled in review dkvf0b3a). The choices below are the stage's
-own, open to the owner's review unless marked settled; ★ marks those that
-need the owner's decision.
+**What M3's W4 built** (footnotes and endnotes; its plan settled in
+review dkvf0b3a), in two parts: notes in the document, the editor and
+Markdown first, then pouring them, after W2's pagination. The choices
+below are the stage's own, open to the owner's review unless marked
+settled; ★ marks those that need the owner's decision.
 
 - **A note is a block its paragraph holds** (settled, project owner,
   2026-11-01, review dkvf0b3a): `Kind::Note`, after Rule, holds blocks as
@@ -1167,8 +1170,8 @@ need the owner's decision.
   marks in reading order, restarting by section at each heading of level
   1. A paragraph's place holds its marks' numbers, so the layout cache,
   which compares places, lays a paragraph out again exactly where a
-  number changes. A restart by page counts by document until part 2
-  pours notes onto pages.
+  number changes. A restart by page is settled where the marks land
+  (below).
 - **A mark is an inline object,** as a picture is: its number in Note
   Reference, raised a third of the size of the text it's in, as wide as
   the number. ★ Its size is the style's own, in points, not relative to
@@ -1183,13 +1186,12 @@ need the owner's decision.
   levels the same way. ★ Insert Footnote (Ctrl+Alt+F) and Insert
   Endnote (Ctrl+Alt+D), as Word has them, Convert Note and Show All Notes
   are at the end of Insert and in View until the chrome places them.
-- **Notes show as insets** under the paragraph whose mark names them, a
-  quote's indent in with a bar at its edge and the number as its first
-  paragraph's marker: in a draft the note the caret is in, or all with
-  Show All Notes (settled, review 65vs1375); on pages, for now, all of
-  them, until part 2 pours footnotes to the foot of their pages and
-  endnotes to their place. ★ The status bar counts the words in notes
-  apart ("17 words, 9 in notes").
+- **In a draft, notes show as insets** under the paragraph whose mark
+  names them, a quote's indent in with a bar at its edge and the number
+  as its first paragraph's marker: the note the caret is in, or all with
+  Show All Notes (settled, review 65vs1375), footnotes and endnotes
+  alike. ★ The status bar counts the words in notes apart ("17 words, 9
+  in notes").
 - **Copy and paste carry notes:** a copy keeps the notes whose marks it
   has, and inside a note copies the note's blocks; a paste brings copies
   of them by fresh IDs, numbered afresh where they land, and leaves the
@@ -1212,6 +1214,56 @@ need the owner's decision.
   rather than by its reference, which a label beginning `^` may not read
   back as. pulldown-cmark's own footnote examples are fetched by hash
   with CommonMark's and tested.
+- **Footnotes are poured with the text, in one pass** (settled, review
+  dkvf0b3a): a block's lines name the notes their marks name, and a line
+  goes on a page only with its notes, at the foot of the body, in their
+  marks' order, taking no more of the body than their series' most. A
+  note starts on its mark's page; one too long for what's left is split,
+  at least a line on that page, which then ends, and the rest goes on
+  first at the next page's foot (settled). A block moved on to keep with
+  the next takes its notes with it. Where one line's notes can't fit even
+  split, the page takes the line with a line of each, beyond the most.
+  ★ A line that doesn't fit under the notes going on from the page
+  before goes on the next page, rather than shortening their run there.
+- **The rule over a page's footnotes** is a hairline in the rules'
+  colour, as long as the series' separator (40 mm in Neutral), at the
+  body's start edge, ★ with a rule across the text's room above and
+  below it (9 pt in Neutral). ★ A note is set across the body as a
+  numbered list's items are, its number hanging before its first line;
+  it keeps the width the story was laid out for on a page of another
+  width, which no sheet has yet.
+- **Endnotes go after their section or the document** (settled, review
+  dkvf0b3a), poured with the story and edited where they stand: a
+  section's before the next heading of level 1, the document's after its
+  end, ★ under the series' title ("Notes") as a heading of level 2 after
+  a section and 1 after the document, set over the first note in that
+  heading's style, which keeps its room at a page's top. Rules that end
+  the story go before the endnotes after it.
+- **Numbered by page, a footnote takes its page's number where its mark
+  lands** (settled, review 65vs1375): after pouring, each footnote of a
+  series restarting on each page takes its number on its mark's page, and
+  the paragraphs whose numbers change are laid out again with them, the
+  notes' own numbers too. ★ Where that changes a paragraph's lines, the
+  pages are poured again from the page it can first reach, three times at
+  most, rather than inside the one pass. Endnotes in such a series count
+  through the document.
+- **Pouring is taken up after an edit** (settled, review dkvf0b3a): each
+  page's start says all its pouring depends on, its first block and
+  line, how that block's lines were set, the notes going on from the page
+  before, and whether its first block's break was used, so an edit pours
+  again from the page it can first reach and stops at the first page past
+  it that starts as a page did before; property tests check that's
+  pouring afresh over random documents with notes, breaks and widths, and
+  a debug build of the app checks the lines and notes it keeps against
+  placing them afresh. Typing in the budgets' 500-page report, which now
+  has a footnote every fifth paragraph, 1 062 of them, takes 2.6 and 2.8
+  ms (median) rather than 5.2 and 5.1 with every page poured again; its
+  update 1.4 ms rather than 3.9 and 3.7. Opening it takes 101 to 107 ms,
+  as before within noise (98 to 102), scrolling 8.0 ms, under WSL with
+  render-cpu, run in turn twice.
+- **Notes are tagged as notes:** a note's blocks are a Note after the
+  block its mark is in, its number its label, as PDF/UA asks of
+  footnotes and endnotes; endnotes' title is a heading.
 
 **What M2's stage 9 built** (a document's own styles). The choices below
 are the stage's own, open to the owner's review unless marked settled.
@@ -2750,6 +2802,8 @@ WSL's figure for information.
 A Markdown file has an `.xw` file's budgets (project owner, 2026-10-24,
 review jy4a2tx5): `tools/budgets` makes one of Markdown files of our own,
 over and over, until it fills as many automatic pages as the report.
+Since M3's W4 the report has a footnote at the end of every fifth
+paragraph, as M3's exit asks of it.
 Opening one is held a tenth within its budget, the 95th percentile at
 180 ms or less on the owner's workstation, as runs there vary by about
 10 ms (project owner, 2026-10-28, review 7fnfdhb5).
