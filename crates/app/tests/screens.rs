@@ -545,6 +545,83 @@ fn a_character_styles_values_are_set_and_let_go() {
     assert_eq!(values(&window).bold, None);
 }
 
+/// The style notes' marks are set in, Note Reference, has their size as
+/// a share of the text each mark is in (project owner, 2026-11-09, review
+/// n10tc38g), with where it comes from as other values have: set, a mark
+/// in the text follows; let go, the program's sheet's. Other character
+/// styles keep their sizes in points.
+#[test]
+fn note_references_size_is_a_share_of_the_text() {
+    let mut window = window("app-screens-marks", "app:Neutral", "Marked");
+    command(&mut window, "insert-footnote");
+    window.update(Event::Text("A note.".to_string()));
+    let reference = named(&window, StyleKind::Character, "Note Reference");
+    with(&mut window, "style-kind", vec![text("character")]);
+    with(&mut window, "style-show", vec![id(reference)]);
+    // The Size row's choice, and its note of where it comes from.
+    let size = |window: &Window| -> (String, String) {
+        let tab = style_tab(window);
+        let row = tab
+            .sections
+            .iter()
+            .find(|s| s.title == "Text")
+            .and_then(|s| s.rows.iter().find(|r| r.label == "Size"))
+            .expect("a Size row")
+            .clone();
+        let ControlKind::Choice {
+            choices, selected, ..
+        } = &row.controls[0].kind
+        else {
+            panic!("a choice of shares: {row:?}");
+        };
+        let ControlKind::Note { text } = &row.controls[1].kind else {
+            panic!("where it comes from: {row:?}");
+        };
+        (choices[selected.unwrap()].label.clone(), text.clone())
+    };
+    assert_eq!(
+        size(&window),
+        ("65% of the text".to_string(), "this style".to_string())
+    );
+    // The mark's number in the text, as laid out.
+    let mark_size = |window: &Window| window.editor().sheet().footnotes().mark_size;
+    with(
+        &mut window,
+        "style-set",
+        vec![id(reference), text(keys::MARK_SIZE), Arg::Int(800)],
+    );
+    assert_eq!(mark_size(&window), 800);
+    assert_eq!(
+        size(&window),
+        ("80% of the text".to_string(), "this style".to_string())
+    );
+    // Past its limits, refused.
+    with(
+        &mut window,
+        "style-set",
+        vec![id(reference), text(keys::MARK_SIZE), Arg::Int(2000)],
+    );
+    assert_eq!(mark_size(&window), 800);
+    // Let go: xWorks's.
+    with(
+        &mut window,
+        "style-reset",
+        vec![id(reference), text(keys::MARK_SIZE)],
+    );
+    assert_eq!(mark_size(&window), 650);
+    assert_eq!(
+        size(&window),
+        ("65% of the text".to_string(), "xWorks".to_string())
+    );
+    // Emphasis's size is in points, not set.
+    let emphasis = named(&window, StyleKind::Character, "Emphasis");
+    with(&mut window, "style-show", vec![id(emphasis)]);
+    assert!(matches!(
+        control_in(&window, "Text", "Size").kind,
+        ControlKind::Length { value: None, .. }
+    ));
+}
+
 #[test]
 fn styles_and_parts_are_made_renamed_and_deleted() {
     let mut window = window("app-screens-new", "app:Neutral", "Made");

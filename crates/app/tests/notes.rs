@@ -444,25 +444,82 @@ fn pages_poured_again_after_edits_are_pages_poured_afresh() {
     }
 }
 
+/// A mark is sized by its text (project owner, 2026-11-09, review
+/// n10tc38g), so a style change that resizes text lays the marks in it
+/// out again: a heading's mark grows with the heading, and Note
+/// Reference's share changes every mark; the pages are those laid out
+/// afresh after each.
+#[test]
+fn a_style_resizing_text_lays_its_marks_out_again() {
+    use chrome::Arg;
+    let res = res("restyled");
+    let heading = BlockSpec::Paragraph(
+        "Heading 1".into(),
+        vec![("A heading".to_string(), Props::new())],
+    );
+    let mut editor = editor(
+        &res,
+        &[heading, body("Body text.")],
+        ("A heading", 9),
+        false,
+    );
+    command(&mut editor, "insert-footnote");
+    type_in(&mut editor, "A note.");
+    key(&mut editor, Key::Escape, false);
+    let style = |editor: &Editor, kind: doc::StyleKind, name: &str| {
+        let document = editor.document();
+        let id = document
+            .styles()
+            .iter()
+            .copied()
+            .find(|&s| {
+                let style = document.style(s).unwrap();
+                style.kind == kind && style.props.get(keys::NAME) == Some(&Value::Text(name.into()))
+            })
+            .unwrap_or_else(|| panic!("no {name}"));
+        Arg::Int(id.0 as i64)
+    };
+    let set = |editor: &mut Editor, style: Arg, key: &str, value: i64| {
+        editor.update(Event::CommandWith(
+            "style-set".to_string(),
+            vec![style, Arg::Text(key.to_string()), Arg::Int(value)],
+        ));
+    };
+    let before = drawn(&editor);
+    let heading_1 = style(&editor, doc::StyleKind::Paragraph, "Heading 1");
+    set(&mut editor, heading_1, keys::SIZE, 32 * text::units::POINT);
+    let grown = drawn(&editor);
+    assert_ne!(grown, before);
+    assert_eq!(grown, afresh(&res, &editor), "after Heading 1 grown");
+    let reference = style(&editor, doc::StyleKind::Character, "Note Reference");
+    set(&mut editor, reference, keys::MARK_SIZE, 1000);
+    assert_ne!(drawn(&editor), grown);
+    assert_eq!(drawn(&editor), afresh(&res, &editor), "after its share");
+}
+
+/// What `editor`'s document draws laid out afresh, in an editor of its
+/// own.
+fn afresh(res: &Arc<Resources>, editor: &Editor) -> (Vec<String>, String) {
+    let start = Start {
+        document: editor.document().to_snapshot(),
+        undo: Vec::new(),
+        redo: Vec::new(),
+        anchor: (editor.document().paragraphs()[0].0, 0, false),
+        focus: (editor.document().paragraphs()[0].0, 0, false),
+        scroll: 0,
+        goal: None,
+        typing: false,
+        pending: Props::new(),
+        chrome: None,
+    };
+    drawn(&Editor::resume(res.clone(), &start, (900.0, 700.0)).expect("a document"))
+}
+
 /// `blocks` edited at `at`, on pages: after each edit, pages as pouring
 /// afresh gives them.
 fn edits_pour_as_afresh(res: &Arc<Resources>, blocks: &[BlockSpec], at: (&str, u32)) {
     let mut editor = editor(res, blocks, at, false);
-    let afresh = |editor: &Editor| {
-        let start = Start {
-            document: editor.document().to_snapshot(),
-            undo: Vec::new(),
-            redo: Vec::new(),
-            anchor: (editor.document().paragraphs()[0].0, 0, false),
-            focus: (editor.document().paragraphs()[0].0, 0, false),
-            scroll: 0,
-            goal: None,
-            typing: false,
-            pending: Props::new(),
-            chrome: None,
-        };
-        drawn(&Editor::resume(res.clone(), &start, (900.0, 700.0)).expect("a document"))
-    };
+    let afresh = |editor: &Editor| afresh(res, editor);
     assert!(editor.pages().pages.len() >= 5, "pages enough");
     type_in(&mut editor, "typed in ");
     assert_eq!(drawn(&editor), afresh(&editor), "after typing");

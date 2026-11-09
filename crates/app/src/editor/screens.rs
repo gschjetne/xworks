@@ -15,7 +15,8 @@
 //! - **Each value** of a style shows where it comes from, this style, a
 //!   style up its chain, a part, or the defaults, with a button to let a
 //!   value the style sets itself go. A character style sets only what it
-//!   says, so "not set" is a value of its own.
+//!   says, so "not set" is a value of its own. The one notes' marks are
+//!   set in has their size as a share of the text each is in.
 //! - **Every edit is an operation** (InsertStyle, DeleteStyle,
 //!   SetStyleProp, SetBase), named for Undo; a delete the model refuses,
 //!   of a style another is based on, is refused, and the screen says why.
@@ -79,6 +80,10 @@ fn kind_of(code: &str) -> Option<StyleKind> {
 /// Line heights the Style tab offers, in thousandths of the font; 0 is as
 /// tall as the fonts make them.
 const LINE_HEIGHTS: &[i64] = &[0, 1000, 1150, 1200, 1250, 1350, 1500, 2000];
+
+/// Sizes of notes' marks the Style tab offers, in thousandths of the text
+/// each is in: LaTeX's is about 700, Word's superscript about 650.
+const MARK_SIZES: &[i64] = &[500, 600, 650, 700, 750, 800, 1000];
 
 /// What the Style tab shows: the caret's paragraph style, until the
 /// person chooses a style or a part, or a kind of them; and the screens
@@ -974,6 +979,8 @@ impl Editor {
                 Level::Direct | Level::Program => ("xWorks".to_string(), false),
             },
             None if defaults => ("xWorks".to_string(), false),
+            // Notes' marks are sized as the program's sheet sizes them.
+            None if key == keys::MARK_SIZE => ("xWorks".to_string(), false),
             // A page style's chain ends in nothing, as a character style's.
             None if page => ("not set".to_string(), false),
             None => ("the paragraph's".to_string(), false),
@@ -1597,7 +1604,11 @@ impl Editor {
 
     /// The screen of character style `id`: its name and base, and each
     /// value it can set, as it sets it, as the style it's based on does,
-    /// or not set, which leaves the text as its paragraph has it.
+    /// or not set, which leaves the text as its paragraph has it. The
+    /// style a note series sets its marks' numbers in has their size as a
+    /// share of the text each mark is in, "65% of the text", which is
+    /// never unset: what the style's chain doesn't say, xWorks's sheet
+    /// does.
     fn character_screen(&self, id: ObjectId, writable: bool) -> Vec<Section> {
         let Some(style) = self.sheet.character_style(id).cloned() else {
             return Vec::new();
@@ -1652,6 +1663,42 @@ impl Editor {
             plain: false,
         };
         let ligatures = values.ligatures.map(|l| l == Ligatures::default());
+        // The style notes' marks are set in is sized by the text each mark
+        // is in, a share of it (project owner, 2026-11-09, review
+        // n10tc38g); any other in points.
+        let size = match self
+            .sheet
+            .notes
+            .iter()
+            .find(|n| n.reference_style == Some(id))
+        {
+            Some(series) => {
+                let mut shares = MARK_SIZES.to_vec();
+                if !shares.contains(&series.mark_size) {
+                    shares.push(series.mark_size);
+                    shares.sort_unstable();
+                }
+                let selected = shares.iter().position(|&s| s == series.mark_size);
+                let choices = shares
+                    .iter()
+                    .map(|&s| {
+                        Choice::new(
+                            Arg::Int(s),
+                            format!("{} of the text", story::styles::share(s)),
+                        )
+                    })
+                    .collect();
+                self.value_row(
+                    id,
+                    "Size",
+                    keys::MARK_SIZE,
+                    "style-set",
+                    choice(choices, selected),
+                    false,
+                )
+            }
+            None => self.value_row(id, "Size", keys::SIZE, "style-set", size, false),
+        };
         let rows = vec![
             self.value_row(
                 id,
@@ -1661,7 +1708,7 @@ impl Editor {
                 choice(faces, face),
                 false,
             ),
-            self.value_row(id, "Size", keys::SIZE, "style-set", size, false),
+            size,
             option("Weight", keys::BOLD, "Regular", "Bold", values.bold),
             option("Slant", keys::ITALIC, "Upright", "Italic", values.italic),
             self.value_row(
