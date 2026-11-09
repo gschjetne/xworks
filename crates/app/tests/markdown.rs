@@ -1,8 +1,8 @@
 //! Markdown files as themselves in the app (docs/ROADMAP.md, M2 stage 6):
 //! New Markdown Document, a file opened and written back as it's edited,
 //! read-only where another program has it or it isn't UTF-8, its named
-//! versions while it's open, its pictures linked where they are, and what
-//! it becomes when it's made an `.xw` file.
+//! versions while it's open, its pictures linked where they are, its
+//! footnotes as notes, and what it becomes when it's made an `.xw` file.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
@@ -585,5 +585,53 @@ fn clear_formatting_writes_a_markdown_file_plain() {
     assert_eq!(
         read(&path),
         "Some emphasis, strong, code, struck and a link.\n"
+    );
+}
+
+/// A Markdown file's footnotes are notes (M3's W4): one inserted is
+/// written as a definition after the file's last, one edited rewrites its
+/// definition alone; and an endnote, which Markdown can't hold, asks.
+#[test]
+fn a_markdown_files_footnotes_are_notes() {
+    let res = resources("notes");
+    let path = file(&res, "Noted.md", b"One[^1] two.\n\n[^1]: First.\n");
+    let mut editor = Editor::open(res, &path).expect("it opens");
+    key(&mut editor, Key::End);
+    command(&mut editor, "insert-footnote");
+    editor.update(Event::Text("Second.".to_string()));
+    editor.flush();
+    assert_eq!(
+        read(&path),
+        "One[^1] two.[^2]\n\n[^1]: First.\n\n[^2]: Second.\n"
+    );
+    // Out, and into the first note by its mark.
+    key(&mut editor, Key::Escape);
+    key(&mut editor, Key::Home);
+    for _ in 0..3 {
+        key(&mut editor, Key::Right);
+    }
+    editor.update(Event::Key {
+        key: Key::Right,
+        modifiers: Modifiers {
+            shift: true,
+            ..Modifiers::default()
+        },
+    });
+    key(&mut editor, Key::Enter);
+    key(&mut editor, Key::End);
+    editor.update(Event::Text(" Indeed.".to_string()));
+    editor.flush();
+    assert_eq!(
+        read(&path),
+        "One[^1] two.[^2]\n\n[^1]: First. Indeed.\n\n[^2]: Second.\n"
+    );
+    key(&mut editor, Key::Escape);
+    command(&mut editor, "insert-endnote");
+    assert!(
+        editor
+            .message()
+            .starts_with("Markdown can't hold an endnote"),
+        "{}",
+        editor.message()
     );
 }
