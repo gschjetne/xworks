@@ -1018,12 +1018,32 @@ owner's review; ★ marks those that need the owner's decision.
   doesn't give it has a blank page before it, which takes the style the
   chain gives the page before and the number the start would have had;
   the start takes the next. So a restart at 2 on a right-hand start is a
-  blank page 2 and the start on 3. ★ By number, a chapter restarting at 1
-  after front matter ending on an odd page starts on another right-hand
-  page, with none between, as Word does; LaTeX's `\mainmatter` puts in a
-  blank page under the old numbers first, as a printed book wants. The
-  short book `book-pages` shows has four pages of front matter, so its
-  first chapter falls right either way.
+  blank page 2 and the start on 3.
+- **Two-sided pages alternate on paper** (settled, project owner,
+  2026-11-09, review aaefve79), as LaTeX's `\mainmatter` has it: where a
+  restart would give a page the side of the page before it, a blank page
+  goes first, numbered on in the old numbers, counted and not shown. So
+  front matter ending on page v is followed by a blank page vi, and
+  chapter one starts on page 1, on the right, on paper too. Pages are
+  two-sided where any page style of the sheet is mirrored
+  (`canvas::Chain::two_sided`; W3's "left-hand pages differ" will count
+  too); one-sided pages, printed on one side of the paper, are as before.
+  The cases:
+  - a restart with no side asked for, as a plain new page restarting at 1
+    after page 1, or one at 2 after page 4, has the blank page 2, or 5,
+    before it; so has a left-hand start restarting at 2 after page 4;
+  - a right-hand start restarting at 1 after page 4 needs none, so
+    `book-pages`, whose front matter has four pages, is as it was;
+  - a start moved on to the side it asks for, as a restart at 2 on the
+    right, has W2's blank page numbered 2 before it only where that page
+    falls opposite the page before, after page 3; after page 4, page 3
+    already does, and the start goes on the next page as 3, with no blank
+    page. So one blank page at most goes before a page, never two;
+  - the first page has no page before it, and is as it was.
+
+  `canvas`'s property tests check that two-sided pages always alternate,
+  across restarts, and where each blank page goes; a unit test has five
+  pages of front matter.
 - **Pagination** (`canvas::paginate`) takes a chain of frames, each page
   style's body and the one that follows it. A block whose paragraph
   starts a page ends the page before; one at a page's top already makes
@@ -1183,6 +1203,33 @@ settled; ★ marks those that need the owner's decision.
   larger than one in the body: the one exception to styles holding
   absolute values (project owner, 2026-11-09, review n10tc38g, over
   W4's first build, which set it in points).
+  - The share is the reference style's, Note Reference's, `mark-size`
+    (`mark_size` in a sheet's file), in thousandths of the size of the
+    text the mark is in, 250 to 1 000 (`story::styles::MARK_SIZES`),
+    found along the style's chain as any value is, and else the program's
+    sheet's; where neither says, the text's own size. A size the style
+    sets in points isn't used for marks, and only a character style may
+    set a mark's size: a sheet that sets it on a paragraph style or the
+    defaults is refused. No other value is relative.
+  - The sheets: Neutral, Modern and Manuscript 650, as Word's
+    superscript is; Book, Literary and Technical 700, as LaTeX's footnote
+    mark is. So a mark in Neutral's 11-point body is 7.15 points, as the
+    7 it was, and one in its 20-point Heading 1 is 13. They replace Note
+    Reference's points in the six sheets' versions with notes, which
+    hadn't been released, amended in place rather than counted up again:
+    Neutral, Book and Literary stay 4, Modern, Technical and Manuscript 3.
+    Nothing in the updating machinery needs a new version for versions
+    never released, and a document that copied one while it was built
+    still sizes its marks by its text, its Note Reference's points unused
+    and its share the program's.
+  - The Style tab shows Note Reference's Size as a share of the text,
+    "65% of the text", chosen from 50% to 100% or the one it has, with
+    where it comes from as any value: this style, one up its chain, or
+    xWorks; any other character style's in points.
+  - A style changed lays every paragraph out again, so a heading resized
+    lays its marks out again with it; an app test checks the pages drawn
+    after Heading 1 grows, and after Note Reference's share changes, are
+    those laid out afresh.
 - **The editor has levels,** the story and each note, told by the
   caret's paragraph (settled, review dkvf0b3a): ★ Enter on a selected
   mark, or a click on it, goes into its note, and Escape comes back out
@@ -1199,7 +1246,7 @@ settled; ★ marks those that need the owner's decision.
   Show All Notes (settled, review 65vs1375), footnotes and endnotes
   alike. The status bar counts the text's words only, leaving notes out,
   as Word's does (project owner, 2026-11-09, review n10tc38g, over W4's
-  first build, which counted them apart).
+  first build, which counted them apart as "N in notes", now gone).
 - **Copy and paste carry notes:** a copy keeps the notes whose marks it
   has, and inside a note copies the note's blocks; a paste brings copies
   of them by fresh IDs, numbered afresh where they land, and leaves the
@@ -1306,9 +1353,22 @@ settled; ★ marks those that need the owner's decision.
   uses it, it goes; a repeat naming nothing is still refused. The
   property test checks a note deleted by its mark never has a story that
   was written refused (it found repeats side by side, one run, whose
-  labels are now each found), as does the fuzz target, but for what the
-  mark's line has that can't be written afresh anyway, as a NUL the
-  reader kept, which typing where the mark was shows.
+  labels are now each found), as does the fuzz target, with no exception
+  now that a NUL reads as U+FFFD (below).
+- **A NUL reads as U+FFFD,** as CommonMark requires: the reader kept a
+  raw NUL in a paragraph's text, while text written afresh reads back
+  with U+FFFD, so any edit to a line with one was refused. The story now
+  holds U+FFFD wherever the file has NUL, in text and in what links and
+  pictures hold; an untouched line is written back byte for byte, NUL
+  and all, and an edited one with U+FFFD. Where pulldown-cmark reads a
+  NUL as a control character, as in a link's destination outside angle
+  brackets, the structure is still pulldown-cmark's, and only the text
+  is replaced.
+- **A reference starting a tight list item is a mark:** it came before
+  any text had opened the item's paragraph, so it was kept as written,
+  and its definition, read as a note no mark held, was taken away with
+  it, so the file written back untouched lost it. The fuzz target found
+  it while checking the NUL's fix.
 - **Notes are tagged as notes:** a note's blocks are a Note after the
   block its mark is in, its number its label, as PDF/UA asks of
   footnotes and endnotes; endnotes' title is a heading.
