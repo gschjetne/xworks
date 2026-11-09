@@ -155,7 +155,9 @@ pub mod sheet;
 pub mod styles;
 mod update;
 
-pub use flow::{Ancestor, Cell, DEEPEST, Entry, Flow, Numbered, Place, Rule, flow, note_flow};
+pub use flow::{
+    Ancestor, Cell, DEEPEST, Entry, Flow, Numbered, Place, Rule, flow, foot_flow, note_flow, paged,
+};
 pub use merge::{Change, changes, merge, merge_used};
 pub use sheet::{NotePlace, NotesSpec, Restart, SheetError, SheetSpec};
 pub use styles::{
@@ -808,6 +810,24 @@ pub struct ParagraphLayout {
     /// The notes' marks in its text, in order; its layout's lines say
     /// where each went.
     pub marks: Vec<Mark>,
+    /// The heading set over it, if its place has one, as endnotes' title
+    /// is over the first of them.
+    pub title: Option<Title>,
+}
+
+/// A heading set over a paragraph, as endnotes' title is (M3's W4): its
+/// text laid out in its heading style across the body, the space that
+/// style has above and below it, and its colour.
+#[derive(Clone, Debug)]
+pub struct Title {
+    /// Its text, laid out.
+    pub layout: text::Layout,
+    /// The space above it.
+    pub space_before: i64,
+    /// The space below it, above the paragraph.
+    pub space_after: i64,
+    /// Its text's colour.
+    pub color: Rgb,
 }
 
 /// A note's mark in a paragraph's text, laid out: its number, small and
@@ -1238,6 +1258,44 @@ pub fn lay_out_from(
             .then(|| page_break(paragraph, sheet))
             .flatten(),
         marks,
+        title: place
+            .title
+            .as_ref()
+            .map(|(text, level)| title(text, *level, place.body, sheet, fonts)),
+    }
+}
+
+/// `text` laid out as a heading of `level` in `sheet`, across a body
+/// `width` wide, to be set over a paragraph.
+fn title(text: &str, level: u8, width: i64, sheet: &StyleSheet, fonts: &Fonts) -> Title {
+    let style = sheet
+        .heading(level)
+        .unwrap_or_else(|| sheet.default_style());
+    let span = Style {
+        family: style.family.clone(),
+        size: style.size,
+        weight: if style.bold { 700 } else { 400 },
+        italic: style.italic,
+        language: Language::default(),
+        ligatures: style.ligatures,
+    };
+    Title {
+        layout: text::layout(
+            fonts,
+            &text::Paragraph {
+                text,
+                spans: &[Span {
+                    len: text.len(),
+                    style: span,
+                }],
+                direction: None,
+                align: Align::Start,
+                width: width.max(1),
+            },
+        ),
+        space_before: style.space_before,
+        space_after: style.space_after,
+        color: style.color,
     }
 }
 
@@ -1354,6 +1412,22 @@ pub fn lay_out(
 ) -> Vec<ParagraphLayout> {
     let hyphenation = Hyphenation::new();
     flow(document, sheet, width)
+        .entries
+        .iter()
+        .map(|entry| lay_out_at(document, entry.id, &entry.place, sheet, fonts, &hyphenation))
+        .collect()
+}
+
+/// Every paragraph of `document`'s story, as pages pour it ([`paged`]),
+/// its footnotes with it, laid out at its place in a body `width` wide.
+pub fn lay_out_paged(
+    document: &Document,
+    sheet: &StyleSheet,
+    fonts: &Fonts,
+    width: i64,
+) -> Vec<ParagraphLayout> {
+    let hyphenation = Hyphenation::new();
+    paged(document, sheet, &flow(document, sheet, width), width)
         .entries
         .iter()
         .map(|entry| lay_out_at(document, entry.id, &entry.place, sheet, fonts, &hyphenation))

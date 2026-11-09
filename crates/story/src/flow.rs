@@ -104,6 +104,13 @@ pub struct Place {
     pub body: i64,
     /// The note it's in, if it's in one.
     pub note: Option<ObjectId>,
+    /// Whether it's poured at the foot of the page its note's mark is on,
+    /// as a footnote's paragraphs are on pages, rather than with the story
+    /// (M3's W4).
+    pub foot: bool,
+    /// A heading set over it, and its level: endnotes' title, over the
+    /// first of them after their section or the document (M3's W4).
+    pub title: Option<(String, u8)>,
     /// The numbers of the notes its text's marks name, each with its
     /// note, in the text's order: counted, never stored (M3's W4), so a
     /// mark's width, which its number's makes, is laid out again where its
@@ -218,6 +225,158 @@ pub fn note_flow(
     let mut flow = walk(document, sheet, vec![(note, place)], false);
     quote_edges(&mut flow.entries);
     flow
+}
+
+/// Note `note`'s blocks, in reading order, each in its place, poured at
+/// the foot of the page its mark is on (M3's W4): across a body `width`
+/// wide from its start edge, indented as a numbered list's items are, its
+/// number, `number` as its series writes it, hanging before its first
+/// paragraph as their numbers do. Its paragraphs' places name the note
+/// and say they're poured at the foot.
+pub fn foot_flow(
+    document: &Document,
+    sheet: &StyleSheet,
+    note: ObjectId,
+    width: i64,
+    number: &str,
+) -> Flow {
+    numbered_flow(document, sheet, note, width, number, true)
+}
+
+/// Note `note`'s blocks as [`foot_flow`] places them, poured with the
+/// story, as endnotes are, where `foot` is false.
+fn numbered_flow(
+    document: &Document,
+    sheet: &StyleSheet,
+    note: ObjectId,
+    width: i64,
+    number: &str,
+    foot: bool,
+) -> Flow {
+    let series = document
+        .block(note)
+        .map_or_else(|| sheet.footnotes(), |b| sheet.series_of(&b.props));
+    let list = sheet.list(true, None).level(0);
+    let place = Place {
+        indent: list.indent,
+        width: (width - list.indent).max(1),
+        marker: Some(series.marker(number)),
+        gap: list.gap,
+        gutter: list.indent,
+        body: width,
+        note: Some(note),
+        foot,
+        ..Place::default()
+    };
+    let mut flow = walk(document, sheet, vec![(note, place)], false);
+    quote_edges(&mut flow.entries);
+    flow
+}
+
+/// The story's paragraphs as pages pour them (M3's W4): its `flow`, for a
+/// body `width` wide, with the blocks of each note its marks name woven
+/// in where its series puts them. A footnote goes after the paragraph, or
+/// the table's row, its mark is in, to be poured at the foot of its page
+/// ([`foot_flow`]). Endnotes go after their section, before the next
+/// heading of level 1, or after the document, under their series' title
+/// as a heading of level 2 or 1, each numbered as a footnote is but
+/// poured with the story. Rules that end the story go before the
+/// endnotes after it.
+pub fn paged(document: &Document, sheet: &StyleSheet, flow: &Flow, width: i64) -> Flow {
+    use crate::NotePlace;
+    let mut by_paragraph: std::collections::HashMap<ObjectId, Vec<(&Numbered, NotePlace)>> =
+        std::collections::HashMap::new();
+    for n in &flow.notes {
+        let series = document
+            .block(n.note)
+            .map_or_else(|| sheet.footnotes(), |b| sheet.series_of(&b.props));
+        by_paragraph
+            .entry(n.paragraph)
+            .or_default()
+            .push((n, series.place));
+    }
+    let mut out = Flow {
+        entries: Vec::with_capacity(flow.entries.len()),
+        containers: flow.containers.clone(),
+        notes: flow.notes.clone(),
+    };
+    // Endnotes, each with its series' title, by their marks' order.
+    let title_of = |note: ObjectId| {
+        document
+            .block(note)
+            .map_or_else(|| sheet.endnotes(), |b| sheet.series_of(&b.props))
+            .title
+            .clone()
+    };
+    let mut section: Vec<&Numbered> = Vec::new();
+    let mut end: Vec<&Numbered> = Vec::new();
+    // Endnotes under their title, the first of each series' run headed.
+    let gathered = |out: &mut Flow, notes: &mut Vec<&Numbered>, level: u8| {
+        let mut last: Option<String> = None;
+        for n in notes.drain(..) {
+            let mut notes = numbered_flow(document, sheet, n.note, width, &n.number, false);
+            let title = title_of(n.note);
+            if last.as_ref() != Some(&title) {
+                if let Some(first) = notes.entries.first_mut() {
+                    first.place.title = Some((title.clone(), level));
+                }
+                last = Some(title);
+            }
+            out.entries.extend(notes.entries);
+            out.containers.extend(notes.containers);
+        }
+    };
+    let mut pending: Vec<&Numbered> = Vec::new();
+    for (i, entry) in flow.entries.iter().enumerate() {
+        // A section ends where a heading of level 1 starts the next.
+        let heading = document
+            .paragraph(entry.id)
+            .and_then(|p| sheet.style_of(p).heading);
+        if heading == Some(1) && !section.is_empty() && entry.place.note.is_none() {
+            gathered(&mut out, &mut section, 2);
+        }
+        out.entries.push(entry.clone());
+        for &(n, place) in by_paragraph.get(&entry.id).into_iter().flatten() {
+            match place {
+                NotePlace::Page => pending.push(n),
+                NotePlace::Section => section.push(n),
+                NotePlace::Document => end.push(n),
+            }
+        }
+        // A table's row pours as one block: its cells' notes after it.
+        let row = entry.place.cell.map(|c| c.row);
+        if row.is_some()
+            && flow
+                .entries
+                .get(i + 1)
+                .and_then(|e| e.place.cell.map(|c| c.row))
+                == row
+        {
+            continue;
+        }
+        for n in pending.drain(..) {
+            let notes = foot_flow(document, sheet, n.note, width, &n.number);
+            out.entries.extend(notes.entries);
+            out.containers.extend(notes.containers);
+        }
+    }
+    if !section.is_empty() || !end.is_empty() {
+        // The rules that end the story go before the endnotes after it.
+        let rules = out
+            .entries
+            .iter_mut()
+            .rev()
+            .find(|e| !e.place.foot)
+            .map(|e| std::mem::take(&mut e.place.rules_after))
+            .unwrap_or_default();
+        let at = out.entries.len();
+        gathered(&mut out, &mut section, 2);
+        gathered(&mut out, &mut end, 1);
+        if let Some(first) = out.entries.get_mut(at) {
+            first.place.rules = rules;
+        }
+    }
+    out
 }
 
 /// The paragraphs from `stack`, its last first, in reading order, with
