@@ -606,3 +606,51 @@ fn a_blink_changes_only_the_caret() {
     window.show_caret(false);
     assert_eq!(scene::changed(&shown, &window.view()).len(), 2);
 }
+
+/// A window resumed where a recorded session starts takes the session's
+/// size, as its editor does: it draws at that size, and its draft column
+/// is where a window opened and made that size has it, in the middle.
+#[test]
+fn a_resumed_window_takes_the_sessions_size() {
+    use part::Part;
+    let mut res = resources().clone();
+    res.documents = testkit::scratch_dir("app-resume-size").expect("a folder");
+    let res = Arc::new(res);
+    let mut opened = Window::create(res.clone()).expect("a document");
+    opened.update(Event::Resize {
+        width: 1280.0,
+        height: 800.0,
+    });
+    opened.update(Event::Command("view-draft".to_string()));
+    let document = opened.editor().document();
+    let first = document.paragraphs()[0].0;
+    let start = app::session::Start {
+        document: document.to_snapshot(),
+        undo: Vec::new(),
+        redo: Vec::new(),
+        anchor: (first, 0, false),
+        focus: (first, 0, false),
+        scroll: 0,
+        goal: None,
+        typing: false,
+        pending: doc::Props::new(),
+        chrome: Some(app::session::Chrome {
+            draft: true,
+            ruler: true,
+            ..app::session::Chrome::default()
+        }),
+    };
+    let resumed = Window::resume(res, &start, (1280.0, 800.0)).expect("it resumes");
+    let page = resumed.view();
+    let px = text::units::PIXEL;
+    assert_eq!((page.width, page.height), (1280 * px, 800 * px));
+    let (a, b) = (
+        opened.editor().ruler().expect("a ruler"),
+        resumed.editor().ruler().expect("a ruler"),
+    );
+    assert_eq!(a, b);
+    // The column in the middle of the window's width.
+    let left = a.page_start;
+    let right = 1280 * px - (a.page_start + a.page_width);
+    assert!((left - right).abs() <= px, "{left} and {right}");
+}

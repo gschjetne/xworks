@@ -160,7 +160,8 @@ impl Window {
 
     /// A window taking up a recorded session where it starts, `size`
     /// logical pixels: its document, made a new one in the documents
-    /// folder, and the window as it was ([`Editor::resume`]).
+    /// folder, and the window as it was ([`Editor::resume`]), at that
+    /// size, the editor in what its chrome leaves.
     pub fn resume(
         res: Arc<Resources>,
         start: &Start,
@@ -185,6 +186,12 @@ impl Window {
 
             window.scrolled = chrome.scroll;
         }
+        // The window's size is the session's, as its editor's was; the
+        // editor then takes what the chrome leaves of it, as a window
+        // resized does.
+        window.width = units(size.0).max(PIXEL);
+        window.height = units(size.1).max(PIXEL);
+        window.resize_part();
         Ok(window)
     }
 
