@@ -857,7 +857,10 @@ QuarkXPress, with CSS as what not to do:
   - one source: a document's look is its stylesheet and its own direct
     formatting, with no link to a template and no automatic updating;
   - styles are named by ID, so renaming one is a single edit;
-  - values are absolute, with no percentages of a parent and no toggles;
+  - values are absolute, with no percentages of a parent and no toggles,
+    with one exception: a note's mark is sized relative to the text
+    around it, as a superscript is (project owner, 2026-11-09, review
+    n10tc38g);
   - containers lend geometry only: a list or a quote gives indents and
     markers, never fonts, and nothing matches by context;
   - a style changes only when it's edited, and redefining one from a
@@ -1155,8 +1158,8 @@ settled; ★ marks those that need the owner's decision.
   its marks' numbers (Note Reference), the paragraph style of its text
   (Note Text), its separator's length, the most of a page its notes take,
   and the heading over endnotes ("Notes"). A sheet from before notes
-  takes the program's series, but for their text's style. ★ The sheets'
-  series: Neutral numbers footnotes 1, 2, 3 through the document and
+  takes the program's series, but for their text's style. The sheets'
+  series (settled, project owner, 2026-11-09, review n10tc38g): Neutral numbers footnotes 1, 2, 3 through the document and
   endnotes i, ii, iii, so the two are told apart; Book restarts both at
   each chapter; Literary marks footnotes with symbols, restarting each
   page; Modern, Technical and Manuscript number through the document;
@@ -1174,8 +1177,11 @@ settled; ★ marks those that need the owner's decision.
   (below).
 - **A mark is an inline object,** as a picture is: its number in Note
   Reference, raised a third of the size of the text it's in, as wide as
-  the number. ★ Its size is the style's own, in points, not relative to
-  the text's, so a mark in a heading is as small as one in the body.
+  the number. Its size is relative to the text it's in, as a
+  superscript's is in Word, InDesign and LaTeX, so a mark in a heading is
+  larger than one in the body: the one exception to styles holding
+  absolute values (project owner, 2026-11-09, review n10tc38g, over
+  W4's first build, which set it in points).
 - **The editor has levels,** the story and each note, told by the
   caret's paragraph (settled, review dkvf0b3a): ★ Enter on a selected
   mark, or a click on it, goes into its note, and Escape comes back out
@@ -1190,8 +1196,9 @@ settled; ★ marks those that need the owner's decision.
   names them, a quote's indent in with a bar at its edge and the number
   as its first paragraph's marker: the note the caret is in, or all with
   Show All Notes (settled, review 65vs1375), footnotes and endnotes
-  alike. ★ The status bar counts the words in notes apart ("17 words, 9
-  in notes").
+  alike. The status bar counts the text's words only, leaving notes out,
+  as Word's does (project owner, 2026-11-09, review n10tc38g, over W4's
+  first build, which counted them apart).
 - **Copy and paste carry notes:** a copy keeps the notes whose marks it
   has, and inside a note copies the note's blocks; a paste brings copies
   of them by fresh IDs, numbered afresh where they land, and leaves the
