@@ -408,6 +408,8 @@ fn notes_written_afresh_read_back_the_same() {
         "> One[^1].\n>\n> [^1]: First.\n\n> [^1]: Repeated, in a quote.\n",
         "- One[^1].\n\n  [^1]: First.\n\n- [^1]: Repeated, in an item.\n",
         "[^a]: A, with one inside.\n\n    [^b]: Inside.\n\nOne[^a] two[^b].\n\n[^b]: B.\n",
+        // A definition kept in a quote, a blank line after it.
+        "> One.\n>\n> [^x]: Kept, and\nlazy.\n>\n> Two[^1].\n>\n> [^1]: First.\n",
     ] {
         let read = markdown_read(text);
         let written = markdown::File::empty(None)

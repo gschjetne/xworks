@@ -2102,6 +2102,11 @@ impl<'a> Builder<'a> {
             }
             at = end;
         }
+        // Blank lines it ends with, as a quote's `>` alone, are what's
+        // between it and what follows.
+        while text.len() > 1 && text.last().is_some_and(|l| l.is_empty()) {
+            text.pop();
+        }
         let kind = if self.text[range.start..].starts_with("[^") {
             "footnote"
         } else {
