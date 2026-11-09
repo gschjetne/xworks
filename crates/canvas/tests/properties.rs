@@ -83,6 +83,8 @@ fn block() -> impl Strategy<Value = (Block, Text)> {
                         keep_with_next,
                         width,
                         page_break,
+                        notes: Vec::new(),
+                        title: 0,
                     },
                     text,
                 )
@@ -132,7 +134,9 @@ fn document() -> impl Strategy<Value = (Chain, Vec<(Block, Text)>)> {
 /// lands on another width.
 fn pour(chain: &Chain, blocks: &[(Block, Text)]) -> Vec<Filled> {
     let plain: Vec<Block> = blocks.iter().map(|(b, _)| b.clone()).collect();
-    paginate(chain, &plain, &mut |b, set| lines_of(&blocks[b].1, set))
+    paginate(chain, &plain, &mut |b, set| {
+        lines_of(&blocks[b].1, set).into()
+    })
 }
 
 /// Each block's lines as the pages set them: from where each of its
@@ -211,7 +215,7 @@ proptest! {
         let mut asked: Vec<(usize, Vec<(usize, i64)>)> = Vec::new();
         let pages = paginate(&chain, &plain, &mut |b, set| {
             asked.push((b, set.to_vec()));
-            lines_of(&blocks[b].1, set)
+            lines_of(&blocks[b].1, set).into()
         });
         for (b, set) in &asked {
             prop_assert!(set.windows(2).all(|w| w[0].1 != w[1].1 && w[0].0 < w[1].0));

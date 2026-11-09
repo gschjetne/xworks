@@ -128,8 +128,8 @@ use text::{Decoration, Fonts};
 pub use story::PageStyle;
 
 /// Something to pour onto pages: a paragraph's lines, by height, and the
-/// space around it; the width they were set at; and the page it starts,
-/// if its paragraph starts one.
+/// space around it; the width they were set at; the page it starts, if
+/// its paragraph starts one; and the footnotes its lines' marks name.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Block {
     /// Its lines' heights, top to bottom. There is at least one.
@@ -146,6 +146,13 @@ pub struct Block {
     /// The page it starts, if it starts one: the next, or the next on a
     /// side, in a page style, numbered from a number.
     pub page_break: Option<PageBreak>,
+    /// The footnotes whose marks its lines hold, as `(line, note)`, line by
+    /// line and in each line's order, each note by its index among those
+    /// poured ([`Footnotes`]) (M3's W4).
+    pub notes: Vec<(usize, usize)>,
+    /// The room above it that a heading set over it takes, as endnotes'
+    /// title does: kept at the top of a page too, unlike its space before.
+    pub title: i64,
 }
 
 /// Lines of one block placed on a page.
@@ -167,6 +174,61 @@ pub use story::{PageBreak, Side};
 pub const ORPHANS: usize = 2;
 /// The fewest lines of a paragraph carried to the top of a page.
 pub const WIDOWS: usize = 2;
+
+/// A footnote to pour at the foot of the page its mark falls on (M3's
+/// W4): its lines' heights, top to bottom, the space between its blocks
+/// in the heights of the lines after it, and the space below it, before
+/// another note. There is at least one line.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Note {
+    /// Its lines' heights.
+    pub lines: Vec<i64>,
+    /// The space below it, before the note after it on its page.
+    pub space_after: i64,
+}
+
+/// The footnotes a story pours, and the room they take at a page's foot:
+/// the notes, as blocks' [`Block::notes`] name them, by index; the room
+/// above a page's first, its rule's; and the most of a page's body they
+/// may take, in thousandths.
+#[derive(Clone, Copy, Debug)]
+pub struct Footnotes<'a> {
+    /// The notes.
+    pub notes: &'a [Note],
+    /// The room above a page's notes, for the rule over them.
+    pub separator: i64,
+    /// The most of a page's body its notes may take, in thousandths.
+    pub most: u32,
+}
+
+impl Footnotes<'_> {
+    /// No footnotes.
+    pub const NONE: Footnotes<'static> = Footnotes {
+        notes: &[],
+        separator: 0,
+        most: 1000,
+    };
+
+    /// The most of a body `height` tall the notes may take.
+    fn room(&self, height: i64) -> i64 {
+        height.saturating_mul(i64::from(self.most.min(1000))) / 1000
+    }
+}
+
+/// A footnote's lines placed at the foot of a page.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NotePiece {
+    /// The note's index.
+    pub note: usize,
+    /// Which of its lines.
+    pub lines: Range<usize>,
+    /// Where the first of them starts, down from the top of the page's
+    /// notes, the rule's room above them first.
+    pub y: i64,
+    /// The block whose line holds its mark, if the note starts here; none
+    /// for one going on from the page before.
+    pub block: Option<usize>,
+}
 
 /// A page style as pouring takes it: the size of its pages' bodies, which
 /// lines are set to and stack in, and the page style that follows it.
@@ -246,10 +308,29 @@ impl Chain {
 /// first from line 0, each line set at the width of the last before it.
 pub type Widths = Vec<(usize, i64)>;
 
+/// A block's lines as they're set again: their heights, and the
+/// footnotes their marks name, as [`Block::notes`] has them.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Lines {
+    /// The lines' heights, top to bottom.
+    pub heights: Vec<i64>,
+    /// The notes whose marks they hold, as `(line, note)`.
+    pub notes: Vec<(usize, usize)>,
+}
+
+impl From<Vec<i64>> for Lines {
+    fn from(heights: Vec<i64>) -> Lines {
+        Lines {
+            heights,
+            notes: Vec::new(),
+        }
+    }
+}
+
 /// What pouring asks of a block that lands on a page of another width
-/// than it was set for: its lines' heights as a [`Widths`] sets them
+/// than it was set for: its lines as a [`Widths`] sets them
 /// ([`paginate`]'s `set`).
-pub type SetLines<'a> = dyn FnMut(usize, &[(usize, i64)]) -> Vec<i64> + 'a;
+pub type SetLines<'a> = dyn FnMut(usize, &[(usize, i64)]) -> Lines + 'a;
 
 /// A unit of a story's paragraphs set again for a page of another width
 /// than it was laid out for, as it was laid out: its block and paragraphs,
@@ -265,7 +346,9 @@ pub struct Reset {
 }
 
 /// Where pouring a page starts: what it needs to go on from there, the
-/// page's style and number aside.
+/// page's style and number aside. Pouring a page depends on nothing else
+/// of the pages before it, so a page that starts as it did before an edit
+/// past the edit pours as it did ([`Resume`]).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Start {
     /// The block it starts with, or, for a page holding none, as a blank
@@ -277,11 +360,18 @@ pub struct Start {
     /// were set before it: from each line on, at a width (as
     /// [`paginate`]'s `set` takes them). Empty where it starts a block.
     pub set: Widths,
+    /// The footnotes going on from the page before, each from a line, in
+    /// order (M3's W4).
+    pub notes: Vec<(usize, usize)>,
+    /// Whether its first block's page break started it, or a page
+    /// before it, so that it starts none.
+    pub broke: bool,
 }
 
 /// A page as pouring filled it: its page style, its number, whether it's
 /// a blank page put in so a start falls on its side, where its pouring
-/// started, and the pieces it holds, top to bottom.
+/// started, the pieces it holds, top to bottom, and the footnotes at its
+/// foot.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Filled {
     /// Its page style, by its place in the chain's frames.
@@ -295,6 +385,11 @@ pub struct Filled {
     pub start: Start,
     /// Its pieces.
     pub pieces: Vec<Piece>,
+    /// The footnotes' lines at its foot, top to bottom.
+    pub notes: Vec<NotePiece>,
+    /// How tall its notes are, the rule's room above them included: as
+    /// far up from its body's foot as they reach. None, nothing.
+    pub notes_height: i64,
 }
 
 impl Filled {
@@ -306,6 +401,8 @@ impl Filled {
             blank,
             start,
             pieces: Vec::new(),
+            notes: Vec::new(),
+            notes_height: 0,
         }
     }
 }
@@ -338,9 +435,175 @@ fn open(pages: &mut Vec<Filled>, chain: &Chain, page_break: Option<&PageBreak>, 
     pages.push(Filled::empty(style, number, false, start));
 }
 
+/// Pages poured before an edit, to take pouring up from ([`paginate_with`]):
+/// from page `from` of `before`, which the edit leaves as it was, on;
+/// with the blocks and the footnotes the edit changed, each as `(start,
+/// end before, end now)`: those before `start` as they were, those from
+/// `end before` as they were then from `end now` on. A block whose
+/// footnote changed counts as changed.
+#[derive(Clone, Copy, Debug)]
+pub struct Resume<'a> {
+    /// The pages poured before.
+    pub before: &'a [Filled],
+    /// The page to take up pouring from.
+    pub from: usize,
+    /// The blocks changed.
+    pub blocks: (usize, usize, usize),
+    /// The footnotes changed.
+    pub notes: (usize, usize, usize),
+}
+
+/// Index `i` from before an edit that changed `(start, end before, end
+/// now)`, as it is now, if the edit left it.
+fn shifted((start, was, now): (usize, usize, usize), i: usize) -> Option<usize> {
+    if i < start {
+        Some(i)
+    } else if i >= was {
+        Some(i - was + now)
+    } else {
+        None
+    }
+}
+
+impl Resume<'_> {
+    /// Page `page` of those before, as it is now: its blocks and notes
+    /// numbered as now, if the edit left them all.
+    fn page(&self, page: &Filled) -> Option<Filled> {
+        let block = |b: usize| shifted(self.blocks, b);
+        let note = |n: usize| shifted(self.notes, n);
+        let mut out = page.clone();
+        out.start.block = if page.start.block >= self.blocks.1 {
+            block(page.start.block)?
+        } else {
+            return None;
+        };
+        for (n, _) in &mut out.start.notes {
+            *n = note(*n)?;
+        }
+        for piece in &mut out.pieces {
+            piece.block = block(piece.block)?;
+        }
+        for piece in &mut out.notes {
+            piece.note = note(piece.note)?;
+            if let Some(b) = &mut piece.block {
+                *b = block(*b)?;
+            }
+        }
+        Some(out)
+    }
+}
+
+/// The page to take pouring up from after an edit to `blocks`, the blocks
+/// poured into `before`, from block `first` on: the last page, not a blank
+/// one, that starts before the run of blocks keeping with the next that
+/// ends at `first`, as the edit can move that run; none if no page does,
+/// and pouring starts afresh.
+pub fn resume_page(before: &[Filled], blocks: &[Block], first: usize) -> Option<usize> {
+    let mut run = first.min(blocks.len());
+    while run > 0 && blocks[run - 1].keep_with_next {
+        run -= 1;
+    }
+    before
+        .iter()
+        .rposition(|page| page.start.block < run && !page.blank)
+}
+
 /// `blocks` poured into pages of `chain`'s page styles, top to bottom:
-/// each page's style, number and pieces. There is always at least one
-/// page.
+/// each page's style, number and pieces, without footnotes, as
+/// [`paginate_with`] pours them.
+pub fn paginate(chain: &Chain, blocks: &[Block], set: &mut SetLines<'_>) -> Vec<Filled> {
+    paginate_with(chain, blocks, &Footnotes::NONE, set, None)
+}
+
+/// What pouring has done so far: the pages, and where it is on the last.
+struct Pouring<'a> {
+    chain: &'a Chain,
+    footnotes: &'a Footnotes<'a>,
+    pages: Vec<Filled>,
+    /// How far down the last page's body its pieces reach.
+    y: i64,
+    /// The block being poured, and its first line not yet placed.
+    b: usize,
+    first: usize,
+    /// The block whose break started the page it's on, so it starts one
+    /// once, however often it's looked at.
+    broke: Option<usize>,
+    /// The footnotes going on to the next page, each from a line.
+    carry: Vec<(usize, usize)>,
+    /// Whether a note going on from the page before didn't end on this
+    /// one, so that none starts here: they'd come before its end.
+    blocked: bool,
+}
+
+impl Pouring<'_> {
+    fn page(&mut self) -> &mut Filled {
+        self.pages.last_mut().expect("a page")
+    }
+
+    /// The room above note `note`'s lines on the last page: the rule's,
+    /// if it's the page's first, or else the space below the note before.
+    fn above(&self, page: &Filled) -> i64 {
+        match page.notes.last() {
+            None => self.footnotes.separator,
+            Some(last) => self.footnotes.notes[last.note].space_after,
+        }
+    }
+
+    /// Places lines `lines` of note `note` at the last page's foot, as its
+    /// mark's block `block` brings it.
+    fn place_note(&mut self, note: usize, lines: Range<usize>, block: Option<usize>) {
+        let height: i64 = self.footnotes.notes[note].lines[lines.clone()].iter().sum();
+        let page = self.pages.last().expect("a page");
+        let y = page.notes_height + self.above(page);
+        let page = self.page();
+        page.notes.push(NotePiece {
+            note,
+            lines,
+            y,
+            block,
+        });
+        page.notes_height = y + height;
+    }
+
+    /// Places the notes the last page's start carries on from the page
+    /// before, first at its foot: as many lines as the most it gives notes
+    /// holds, and at least one.
+    fn place_carried(&mut self) {
+        self.blocked = false;
+        let frame = self.chain.frame(self.pages.last().expect("a page").style);
+        let room = self.footnotes.room(frame.height);
+        let carried = self.pages.last().expect("a page").start.notes.clone();
+        for (note, from) in carried {
+            if self.blocked {
+                self.carry.push((note, from));
+                continue;
+            }
+            let lines = &self.footnotes.notes[note].lines;
+            let page = self.pages.last().expect("a page");
+            let base = page.notes_height + self.above(page);
+            let mut take = 0;
+            let mut height = 0;
+            while from + take < lines.len() && base + height + lines[from + take] <= room {
+                height += lines[from + take];
+                take += 1;
+            }
+            if take == 0 && page.notes.is_empty() {
+                take = 1;
+            }
+            if take > 0 {
+                self.place_note(note, from..from + take, None);
+            }
+            if from + take < lines.len() {
+                self.carry.push((note, from + take));
+                self.blocked = true;
+            }
+        }
+    }
+}
+
+/// `blocks` poured into pages of `chain`'s page styles, top to bottom:
+/// each page's style, number and pieces, and the `footnotes` at each
+/// page's foot. There is always at least one page.
 ///
 /// - Each page's body is its style's, along the chain: the page after one
 ///   takes the style it names, unless a break names another.
@@ -352,52 +615,189 @@ fn open(pages: &mut Vec<Filled>, chain: &Chain, page_break: Option<&PageBreak>, 
 ///   whose body is wider or narrower than it was set for is set again at
 ///   that width, and one crossing onto such a page is set again from
 ///   that page's first line (project owner, 2026-11-01, review
-///   dkvf0b3a). `set(block, set)` gives a block's lines' heights as `set`
-///   says, from each line in it on at its width, the lines before the
-///   first kept as they were, and at least one more; it's asked only for
-///   blocks that land on another width.
-pub fn paginate(chain: &Chain, blocks: &[Block], set: &mut SetLines<'_>) -> Vec<Filled> {
-    let mut pages: Vec<Filled> = Vec::new();
-    open(&mut pages, chain, None, Start::default());
-    let mut y = 0;
-    let mut b = 0;
-    let mut first = 0;
-    // The block whose break started the page it's on, so it starts one
-    // once, however often it's looked at.
-    let mut broke: Option<usize> = None;
-    // The block being poured, how its lines are set, and its lines so set.
-    let mut setting: (usize, Widths, std::borrow::Cow<'_, [i64]>) =
-        (usize::MAX, Vec::new(), std::borrow::Cow::Borrowed(&[]));
-    while let Some(block) = blocks.get(b) {
+///   dkvf0b3a). `set(block, set)` gives a block's lines as `set` says,
+///   from each line in it on at its width, the lines before the first
+///   kept as they were, and at least one more; it's asked only for blocks
+///   that land on another width.
+/// - Footnotes are poured with the text, in one pass (M3's W4; review
+///   dkvf0b3a): a line goes on a page with the notes its marks name, at
+///   the page's foot, under the room for a rule, in the order of their
+///   marks, taking no more of the body than the footnotes' most. A note
+///   starts on its mark's page; a long one is split, at least a line on
+///   that page, which then ends, and the rest goes on first at the next
+///   page's foot, and the next's, as far as it needs. A block moved to the
+///   next page to keep with the next takes its notes with it.
+/// - Given `resume`, pouring takes up from page `resume.from` of the
+///   pages before an edit, and stops at the first page past the edit that
+///   starts as one did before, the pages from there on as they were: as
+///   pouring a page depends on nothing before it but where it starts, the
+///   pages are those pouring afresh gives.
+pub fn paginate_with(
+    chain: &Chain,
+    blocks: &[Block],
+    footnotes: &Footnotes<'_>,
+    set: &mut SetLines<'_>,
+    resume: Option<&Resume<'_>>,
+) -> Vec<Filled> {
+    let mut pour = Pouring {
+        chain,
+        footnotes,
+        pages: Vec::new(),
+        y: 0,
+        b: 0,
+        first: 0,
+        broke: None,
+        carry: Vec::new(),
+        blocked: false,
+    };
+    // The block being poured, how its lines are set, and its lines and
+    // notes so set.
+    type Setting<'b> = (
+        usize,
+        Widths,
+        std::borrow::Cow<'b, [i64]>,
+        std::borrow::Cow<'b, [(usize, usize)]>,
+    );
+    let plain = |b: usize| -> Setting<'_> {
+        (
+            b,
+            Vec::new(),
+            std::borrow::Cow::Borrowed(blocks[b].lines.as_slice()),
+            std::borrow::Cow::Borrowed(blocks[b].notes.as_slice()),
+        )
+    };
+    let mut setting: Setting<'_> = (
+        usize::MAX,
+        Vec::new(),
+        std::borrow::Cow::Borrowed(&[]),
+        std::borrow::Cow::Borrowed(&[]),
+    );
+    // Taking up the pages before an edit: those before page `from` as
+    // they were, and that page opened as it was, its notes going on from
+    // the page before at its foot.
+    let resume = resume.filter(|r| r.from < r.before.len() && !r.before[r.from].blank);
+    match resume {
+        Some(r) => {
+            pour.pages = r.before[..r.from].to_vec();
+            let page = &r.before[r.from];
+            pour.pages.push(Filled::empty(
+                page.style,
+                page.number,
+                false,
+                page.start.clone(),
+            ));
+            pour.b = page.start.block;
+            pour.first = page.start.line;
+            pour.broke = page.start.broke.then_some(page.start.block);
+            if pour.first > 0 && pour.b < blocks.len() {
+                let block = &blocks[pour.b];
+                setting = if page.start.set.is_empty() || page.start.set == [(0, block.width)] {
+                    plain(pour.b)
+                } else {
+                    let lines = set(pour.b, &page.start.set);
+                    (
+                        pour.b,
+                        page.start.set.clone(),
+                        std::borrow::Cow::Owned(lines.heights),
+                        std::borrow::Cow::Owned(lines.notes),
+                    )
+                };
+            }
+            pour.place_carried();
+        }
+        None => {
+            open(&mut pour.pages, chain, None, Start::default());
+            pour.place_carried();
+        }
+    }
+    // The pages from before the edit a page past it may start as, by where
+    // they start, in order.
+    let mut candidates: std::collections::VecDeque<(usize, Filled)> = match resume {
+        Some(r) => r.before[r.from..]
+            .iter()
+            .enumerate()
+            .filter_map(|(j, page)| r.page(page).map(|p| (r.from + j, p)))
+            .collect(),
+        None => std::collections::VecDeque::new(),
+    };
+    // Whether the pages from `from` on start as pages before the edit
+    // did: if so, those pages from there on are the rest.
+    let mut matched = |pages: &mut Vec<Filled>, from: usize| -> bool {
+        let Some(page) = pages.get(from) else {
+            return false;
+        };
+        let key = |p: &Filled| (p.start.block, p.start.line);
+        while candidates.front().is_some_and(|(_, c)| key(c) < key(page)) {
+            candidates.pop_front();
+        }
+        let Some((j, _)) = candidates.front().filter(|(_, c)| {
+            c.start == page.start
+                && c.style == page.style
+                && c.number == page.number
+                && c.blank == page.blank
+        }) else {
+            return false;
+        };
+        let r = resume.expect("candidates come of resuming");
+        let rest: Option<Vec<Filled>> = r.before[*j..].iter().map(|p| r.page(p)).collect();
+        match rest {
+            Some(rest) => {
+                pages.truncate(from);
+                pages.extend(rest);
+                true
+            }
+            None => false,
+        }
+    };
+    // Opens the next page, unless it starts as one before the edit did,
+    // when the pages are done.
+    macro_rules! next_page {
+        ($page_break:expr, $start:expr) => {{
+            let from = pour.pages.len();
+            let mut start: Start = $start;
+            start.notes = std::mem::take(&mut pour.carry);
+            start.broke = pour.broke == Some(start.block);
+            open(&mut pour.pages, chain, $page_break, start);
+            pour.y = 0;
+            if matched(&mut pour.pages, from) {
+                return pour.pages;
+            }
+            pour.place_carried();
+        }};
+    }
+    while let Some(block) = blocks.get(pour.b) {
+        let (b, first) = (pour.b, pour.first);
         // A block that starts a page: it ends the page before it, or, at
         // a page's top already, makes that the page its break says.
         if first == 0
             && chain.breaks
-            && broke != Some(b)
+            && pour.broke != Some(b)
             && let Some(page_break) = &block.page_break
         {
-            broke = Some(b);
+            pour.broke = Some(b);
             let start = Start {
                 block: b,
                 line: 0,
                 set: Vec::new(),
+                notes: Vec::new(),
+                broke: true,
             };
-            if pages
+            if pour
+                .pages
                 .last()
-                .is_some_and(|p| p.pieces.is_empty() && !p.blank)
+                .is_some_and(|p| p.pieces.is_empty() && p.notes.is_empty() && !p.blank)
             {
-                pages.pop();
+                pour.pages.pop();
             }
-            open(&mut pages, chain, Some(page_break), start);
-            y = 0;
+            next_page!(Some(page_break), start);
             continue;
         }
-        let frame = chain.frame(pages.last().expect("a page").style);
+        let frame = chain.frame(pour.page().style);
         // Its lines, as set for this page's body: set again where they
         // were set for another width, from its start or from this page's
-        // first line.
-        // How the block's lines are set, where not as they came: none, as
-        // for every block landing on its own width, needs nothing made.
+        // first line. How the block's lines are set, where not as they
+        // came: none, as for every block landing on its own width, needs
+        // nothing made.
         if first == 0 {
             let set_for = match setting.1.as_slice() {
                 [] => block.width,
@@ -406,15 +806,16 @@ pub fn paginate(chain: &Chain, blocks: &[Block], set: &mut SetLines<'_>) -> Vec<
             };
             if setting.0 != b || set_for != frame.width {
                 setting = if block.width == frame.width {
-                    (
-                        b,
-                        Vec::new(),
-                        std::borrow::Cow::Borrowed(block.lines.as_slice()),
-                    )
+                    plain(b)
                 } else {
                     let how = vec![(0, frame.width)];
                     let lines = set(b, &how);
-                    (b, how, std::borrow::Cow::Owned(lines))
+                    (
+                        b,
+                        how,
+                        std::borrow::Cow::Owned(lines.heights),
+                        std::borrow::Cow::Owned(lines.notes),
+                    )
                 };
             }
         } else if setting.1.last().map_or(block.width, |&(_, w)| w) != frame.width {
@@ -425,26 +826,103 @@ pub fn paginate(chain: &Chain, blocks: &[Block], set: &mut SetLines<'_>) -> Vec<
             };
             how.push((first, frame.width));
             let lines = set(b, &how);
-            if lines.len() > first {
-                setting = (b, how, std::borrow::Cow::Owned(lines));
+            if lines.heights.len() > first {
+                setting = (
+                    b,
+                    how,
+                    std::borrow::Cow::Owned(lines.heights),
+                    std::borrow::Cow::Owned(lines.notes),
+                );
             }
         }
         let lines: &[i64] = &setting.2;
+        let marks: &[(usize, usize)] = &setting.3;
         let n = lines.len();
-        let page = pages.last_mut().expect("a page");
+        let note_lines = |note: usize| -> &[i64] { &footnotes.notes[note].lines };
+        let note_height = |note: usize| -> i64 { note_lines(note).iter().sum() };
+        // The notes whose marks line `l` holds.
+        let notes_of = |l: usize| -> &[(usize, usize)] {
+            let a = marks.partition_point(|&(line, _)| line < l);
+            let z = marks.partition_point(|&(line, _)| line <= l);
+            &marks[a..z]
+        };
+        let page = pour.pages.last().expect("a page");
         let at_top = page.pieces.is_empty();
         let before = if first == 0 && !at_top {
             block.space_before
         } else {
             0
+        } + if first == 0 { block.title } else { 0 };
+        let room = footnotes.room(frame.height);
+        // How tall the page's notes are with note `note` after them, from
+        // a page's notes `area` tall whose last is `last`.
+        let after = |area: i64, last: Option<usize>, note: usize| -> i64 {
+            let above = match last {
+                None => footnotes.separator,
+                Some(l) => footnotes.notes[l].space_after,
+            };
+            area + above + note_height(note)
         };
 
-        // The lines that fit, and how many to take of them.
+        // The lines that fit, with their notes, and how many to take of
+        // them; the notes' height after each; and, where the last that fits
+        // does only with its last note split, how many of that note's lines.
         let mut fit = 0;
         let mut height_of = before;
-        while first + fit < n && y + height_of + lines[first + fit] <= frame.height {
-            height_of += lines[first + fit];
-            fit += 1;
+        let mut areas: Vec<(i64, Option<usize>)> = Vec::new();
+        let mut area = page.notes_height;
+        let mut last_note = page.notes.last().map(|p| p.note);
+        let mut split: Option<(usize, usize)> = None;
+        while first + fit < n {
+            let l = first + fit;
+            let here = notes_of(l);
+            if !here.is_empty() && pour.blocked {
+                break;
+            }
+            let (mut a, mut last) = (area, last_note);
+            for &(_, note) in here {
+                a = after(a, last, note);
+                last = Some(note);
+            }
+            if pour.y + height_of + lines[l] + a <= frame.height && (here.is_empty() || a <= room) {
+                height_of += lines[l];
+                (area, last_note) = (a, last);
+                areas.push((area, last_note));
+                fit += 1;
+                continue;
+            }
+            // Its last note split: the notes before it whole, and as many
+            // of its lines as fit, at least one, but not all.
+            if let Some((&(_, note), whole)) = here.split_last() {
+                let (mut a, mut last) = (area, last_note);
+                for &(_, w) in whole {
+                    a = after(a, last, w);
+                    last = Some(w);
+                }
+                let above = match last {
+                    None => footnotes.separator,
+                    Some(l) => footnotes.notes[l].space_after,
+                };
+                let limit = (frame.height - pour.y - height_of - lines[l]).min(room);
+                let mut take = 0;
+                let mut h = a + above;
+                for &line in note_lines(note) {
+                    if h + line > limit {
+                        break;
+                    }
+                    h += line;
+                    take += 1;
+                }
+                if take > 0 && take < note_lines(note).len() {
+                    height_of += lines[l];
+                    area = h;
+                    last_note = Some(note);
+                    areas.push((area, last_note));
+                    fit += 1;
+                    split = Some((note, take));
+                }
+            }
+            break;
         }
         let left = n - first;
         let mut take = fit;
@@ -464,9 +942,22 @@ pub fn paginate(chain: &Chain, blocks: &[Block], set: &mut SetLines<'_>) -> Vec<
                 let start: i64 = if next.width == frame.width {
                     next.lines.iter().take(ORPHANS).sum()
                 } else {
-                    set(b + 1, &[(0, frame.width)]).iter().take(ORPHANS).sum()
+                    set(b + 1, &[(0, frame.width)])
+                        .heights
+                        .iter()
+                        .take(ORPHANS)
+                        .sum()
                 };
-                if y + height_of + block.space_after + next.space_before + start > frame.height {
+                let notes = areas.last().map_or(page.notes_height, |a| a.0);
+                if pour.y
+                    + height_of
+                    + notes
+                    + block.space_after
+                    + next.space_before
+                    + next.title
+                    + start
+                    > frame.height
+                {
                     take = 0;
                 }
             }
@@ -477,8 +968,9 @@ pub fn paginate(chain: &Chain, blocks: &[Block], set: &mut SetLines<'_>) -> Vec<
             // the foot of this one that keep with it, unless one of them
             // already starts this page. Each ends on this page, as the
             // block after it starts here: one that starts here too is
-            // whole on it.
+            // whole on it. Their notes go with them.
             let mut restart = b;
+            let page = pour.page();
             while page.pieces.len() > 1 {
                 let last = page.pieces.last().expect("a piece");
                 let kept = &blocks[last.block];
@@ -489,68 +981,181 @@ pub fn paginate(chain: &Chain, blocks: &[Block], set: &mut SetLines<'_>) -> Vec<
                 {
                     restart = last.block;
                     page.pieces.pop();
+                    page.notes.retain(|q| q.block != Some(restart));
                 } else {
                     break;
                 }
             }
+            page.notes_height = page.notes.last().map_or(0, |q| {
+                q.y + footnotes.notes[q.note].lines[q.lines.clone()]
+                    .iter()
+                    .sum::<i64>()
+            });
             if restart != b {
-                first = 0;
+                pour.first = 0;
             }
-            b = restart;
-            open(
-                &mut pages,
-                chain,
+            pour.b = restart;
+            next_page!(
+                None,
+                Start {
+                    block: restart,
+                    line: 0,
+                    set: Vec::new(),
+                    notes: Vec::new(),
+                    broke: false,
+                }
+            );
+            continue;
+        }
+        if take == 0 && !pour.pages.last().expect("a page").notes.is_empty() {
+            // At the top of a page whose foot notes from the page before
+            // take, a line that doesn't fit goes on the next, where fewer
+            // of them, or none, go on.
+            next_page!(
                 None,
                 Start {
                     block: b,
-                    line: 0,
-                    set: Vec::new(),
-                },
+                    line: first,
+                    set: if first == 0 {
+                        Vec::new()
+                    } else if setting.1.is_empty() {
+                        vec![(0, block.width)]
+                    } else {
+                        setting.1.clone()
+                    },
+                    notes: Vec::new(),
+                    broke: false,
+                }
             );
-            y = 0;
             continue;
         }
         // At the top of a page, moving on wouldn't help: if the rules left
         // nothing, the page takes what fits, and at least one line, however
-        // tall.
-        let take = if take == 0 { fit.max(1) } else { take }.min(left);
+        // tall, with its notes, at least a line of each.
+        let forced = take == 0;
+        let take = if forced { fit.max(1) } else { take }.min(left);
+        // The split goes with the last line that fits, if that's taken.
+        if take < fit {
+            split = None;
+        }
+        if forced && fit == 0 {
+            // The one line forced on, with its notes in order: each whole
+            // where it fits, or else as many lines as fit, at least one,
+            // the rest going on at the next page's foot; once one goes
+            // on, those after it start here with a line.
+            let limit = (frame.height - pour.y - before - lines[first]).min(room);
+            for &(_, note) in notes_of(first) {
+                let page = pour.pages.last().expect("a page");
+                let mut h = page.notes_height + pour.above(page);
+                let mut k = 0;
+                for &line in note_lines(note) {
+                    if h + line > limit || (k > 0 && !pour.carry.is_empty()) {
+                        break;
+                    }
+                    h += line;
+                    k += 1;
+                }
+                let k = k.max(1);
+                pour.place_note(note, 0..k, Some(b));
+                if k < note_lines(note).len() {
+                    split = Some((note, k));
+                    pour.carry.push((note, k));
+                }
+            }
+        } else {
+            for l in first..first + take {
+                for &(_, note) in notes_of(l) {
+                    match split {
+                        Some((s, k)) if s == note && l + 1 == first + take => {
+                            pour.place_note(note, 0..k, Some(b));
+                            pour.carry.push((note, k));
+                        }
+                        _ => pour.place_note(note, 0..note_lines(note).len(), Some(b)),
+                    }
+                }
+            }
+        }
         let lines_height: i64 = lines[first..first + take].iter().sum();
-        page.pieces.push(Piece {
+        let y = pour.y;
+        pour.page().pieces.push(Piece {
             block: b,
             lines: first..first + take,
             y: y + before,
         });
-        y += before + lines_height;
-        first += take;
-        if first == n {
-            y += block.space_after;
-            b += 1;
-            first = 0;
+        pour.y += before + lines_height;
+        pour.first += take;
+        if pour.first == n {
+            pour.y += block.space_after;
+            pour.b += 1;
+            pour.first = 0;
+            if split.is_some() {
+                // A note split ends its page.
+                next_page!(
+                    None,
+                    Start {
+                        block: pour.b,
+                        line: 0,
+                        set: Vec::new(),
+                        notes: Vec::new(),
+                        broke: false,
+                    }
+                );
+            }
         } else {
             let start = Start {
                 block: b,
-                line: first,
+                line: pour.first,
                 set: if setting.1.is_empty() {
                     vec![(0, block.width)]
                 } else {
                     setting.1.clone()
                 },
+                notes: Vec::new(),
+                broke: false,
             };
-            open(&mut pages, chain, None, start);
-            y = 0;
+            next_page!(None, start);
         }
     }
-    pages
+    // Notes going on past the story's end go on pages of their own.
+    while !pour.carry.is_empty() {
+        let start = Start {
+            block: blocks.len(),
+            line: 0,
+            set: Vec::new(),
+            notes: Vec::new(),
+            broke: false,
+        };
+        next_page!(None, start);
+    }
+    pour.pages
 }
 
 /// What each block to pour holds of a story's laid-out paragraphs, by
 /// their indices: one paragraph, or the cells of a table's row, which
 /// pour together, side by side; or none, for a rule across the text
 /// ([`story::Rule`]): `k..k` for one before paragraph `k`, and `n..n`,
-/// past the last of the `n`, for one that ends the story.
+/// past the last of the `n`, for one that ends the story. Footnotes'
+/// paragraphs, poured at the foot of pages, are no block's ([`notes`]).
 pub fn units(paragraphs: &[ParagraphLayout]) -> Vec<Range<usize>> {
+    units_of(paragraphs, |p| !p.place.foot)
+}
+
+/// The story's last paragraph not poured at the foot of a page, whose
+/// place has the rules that end the story.
+fn last_of_story(paragraphs: &[ParagraphLayout]) -> Option<&ParagraphLayout> {
+    paragraphs.iter().rev().find(|p| !p.place.foot)
+}
+
+/// The [`units`] of those of `paragraphs` that `poured` takes.
+fn units_of(
+    paragraphs: &[ParagraphLayout],
+    poured: impl Fn(&ParagraphLayout) -> bool,
+) -> Vec<Range<usize>> {
     let mut out: Vec<Range<usize>> = Vec::with_capacity(paragraphs.len());
     for (k, p) in paragraphs.iter().enumerate() {
+        if !poured(p) {
+            continue;
+        }
         out.extend(p.place.rules.iter().map(|_| k..k));
         let row = p.place.cell.map(|c| c.row);
         match out.last_mut() {
@@ -564,11 +1169,156 @@ pub fn units(paragraphs: &[ParagraphLayout]) -> Vec<Range<usize>> {
             _ => out.push(k..k + 1),
         }
     }
-    if let Some(last) = paragraphs.last() {
+    if let Some(last) = paragraphs.iter().rev().find(|p| poured(p)) {
         let n = paragraphs.len();
         out.extend(last.place.rules_after.iter().map(|_| n..n));
     }
     out
+}
+
+/// A footnote laid out, as pouring and drawing take it (M3's W4): its
+/// paragraphs, by their indices among the story's laid out, in its blocks
+/// ([`units`]), the blocks as [`blocks`] makes them, and the note to pour
+/// of them, the space between its blocks in the first line of each after
+/// the first.
+#[derive(Clone, Debug)]
+pub struct LaidNote {
+    /// The note.
+    pub id: ObjectId,
+    /// What each of its blocks holds of the story's paragraphs.
+    pub units: Vec<Range<usize>>,
+    /// Its blocks.
+    pub blocks: Vec<Block>,
+    /// Where each block's lines start among the note's.
+    pub starts: Vec<usize>,
+    /// The space above each block, in its first line's height.
+    pub spaces: Vec<i64>,
+    /// The note to pour.
+    pub note: Note,
+}
+
+/// A story's footnotes laid out: each, in the order their paragraphs come,
+/// and each one's index by its ID.
+#[derive(Clone, Debug, Default)]
+pub struct Notes {
+    /// The notes.
+    pub notes: Vec<LaidNote>,
+    /// Each note's index, by its ID.
+    pub index: HashMap<ObjectId, usize>,
+}
+
+impl Notes {
+    /// The notes to pour, in order.
+    pub fn poured(&self) -> Vec<Note> {
+        self.notes.iter().map(|n| n.note.clone()).collect()
+    }
+}
+
+/// The footnotes among a story's laid-out `paragraphs`, those poured at
+/// the foot of pages, each a note of its paragraphs, which come together,
+/// in blocks as `look` makes them.
+pub fn notes(paragraphs: &[ParagraphLayout], look: &story::Blocks) -> Notes {
+    let mut out = Notes::default();
+    let mut k = 0;
+    while k < paragraphs.len() {
+        let p = &paragraphs[k];
+        let Some(id) = p.place.note.filter(|_| p.place.foot) else {
+            k += 1;
+            continue;
+        };
+        let end = k + paragraphs[k..]
+            .iter()
+            .take_while(|q| q.place.foot && q.place.note == Some(id))
+            .count();
+        let units: Vec<Range<usize>> = units_of(&paragraphs[k..end], |_| true)
+            .into_iter()
+            .map(|u| u.start + k..u.end + k)
+            .collect();
+        let none = HashMap::new();
+        let blocks: Vec<Block> = (0..units.len())
+            .map(|u| block(paragraphs, &units, u, look, &none))
+            .collect();
+        let mut lines = Vec::new();
+        let mut starts = Vec::with_capacity(blocks.len());
+        let mut spaces = Vec::with_capacity(blocks.len());
+        let mut below = 0;
+        for (i, b) in blocks.iter().enumerate() {
+            let space = if i == 0 { 0 } else { below + b.space_before };
+            starts.push(lines.len());
+            spaces.push(space);
+            lines.extend(b.lines.iter().copied());
+            if let Some(first) = lines.get_mut(starts[i]) {
+                *first += space;
+            }
+            below = b.space_after;
+        }
+        if lines.is_empty() {
+            lines.push(0);
+        }
+        out.index.insert(id, out.notes.len());
+        out.notes.push(LaidNote {
+            id,
+            units,
+            blocks,
+            starts,
+            spaces,
+            note: Note {
+                lines,
+                space_after: below,
+            },
+        });
+        k = end;
+    }
+    out
+}
+
+/// The footnotes whose marks the lines of `paragraphs`' unit `unit` hold,
+/// as [`Block::notes`] has them, by their indices in `index`: a table's
+/// row's all on its one line.
+fn marks_of(
+    paragraphs: &[ParagraphLayout],
+    unit: &Range<usize>,
+    index: &HashMap<ObjectId, usize>,
+) -> Vec<(usize, usize)> {
+    if index.is_empty() {
+        return Vec::new();
+    }
+    let row = unit.len() > 1
+        || paragraphs
+            .get(unit.start)
+            .is_some_and(|p| p.place.cell.is_some());
+    let mut out = Vec::new();
+    for p in &paragraphs[unit.clone()] {
+        for mark in &p.marks {
+            let Some(&note) = index.get(&mark.note) else {
+                continue;
+            };
+            let line = if row {
+                0
+            } else {
+                let lines = &p.layout.lines;
+                lines
+                    .partition_point(|l| l.range.end <= mark.offset)
+                    .min(lines.len().saturating_sub(1))
+            };
+            out.push((line, note));
+        }
+    }
+    out.sort_by_key(|&(line, _)| line);
+    out
+}
+
+/// The footnotes poured with a story's text, `notes`, as pouring takes
+/// them, their room and most as `sheet` gives them: the room above a
+/// page's notes is a rule's across the text, its hairline between the
+/// room above and below.
+pub fn footnotes<'a>(sheet: &StyleSheet, notes: &'a [Note]) -> Footnotes<'a> {
+    let look = &sheet.blocks;
+    Footnotes {
+        notes,
+        separator: 2 * look.rule_space + look.hairline.max(1),
+        most: u32::try_from(sheet.footnotes().most.clamp(0, 1000)).unwrap_or(1000),
+    }
 }
 
 /// The rule across the text that unit `u` of `units`, the [`units`] of
@@ -590,7 +1340,7 @@ pub fn rule_at<'a>(
         .count();
     match paragraphs.get(unit.start) {
         Some(p) => p.place.rules.get(nth),
-        None => paragraphs.last()?.place.rules_after.get(nth),
+        None => last_of_story(paragraphs)?.place.rules_after.get(nth),
     }
 }
 
@@ -599,21 +1349,25 @@ pub fn rule_at<'a>(
 /// tall as its tallest cell, with room around the cells as `look` says,
 /// or a rule's hairline with room around it. A table's header keeps with
 /// the row after it. A quote has its space above the block it starts
-/// with and below the one it ends with, besides theirs.
+/// with and below the one it ends with, besides theirs. Each block names
+/// the footnotes its lines' marks name ([`notes`]).
 pub fn blocks(paragraphs: &[ParagraphLayout], look: &story::Blocks) -> Vec<Block> {
     let units = units(paragraphs);
+    let index = notes(paragraphs, look).index;
     (0..units.len())
-        .map(|u| block(paragraphs, &units, u, look))
+        .map(|u| block(paragraphs, &units, u, look, &index))
         .collect()
 }
 
 /// The block to pour of unit `u` of `units`, the [`units`] of
-/// `paragraphs`, as [`blocks`] makes it.
+/// `paragraphs`, as [`blocks`] makes it, its lines naming the footnotes
+/// `index` numbers.
 pub fn block(
     paragraphs: &[ParagraphLayout],
     units: &[Range<usize>],
     u: usize,
     look: &story::Blocks,
+    index: &HashMap<ObjectId, usize>,
 ) -> Block {
     let unit = units[u].clone();
     // A quote's space, where one starts or ends with the unit: as a
@@ -627,7 +1381,7 @@ pub fn block(
             .map_or((false, false), |r| (r.quote_above, r.quote_below));
         let width = paragraphs
             .get(unit.start)
-            .or(paragraphs.last())
+            .or(last_of_story(paragraphs))
             .map_or(0, |p| p.place.body);
         return Block {
             lines: vec![look.hairline.max(1)],
@@ -636,8 +1390,11 @@ pub fn block(
             keep_with_next: false,
             width,
             page_break: None,
+            notes: Vec::new(),
+            title: 0,
         };
     }
+    let notes = marks_of(paragraphs, &unit, index);
     let cells = &paragraphs[unit.clone()];
     let above = quote(cells.iter().any(|p| p.place.quote_above));
     let below = quote(cells.iter().any(|p| p.place.quote_below));
@@ -645,11 +1402,16 @@ pub fn block(
     match p.place.cell {
         None => Block {
             lines: p.layout.lines.iter().map(|l| l.height).collect(),
-            space_before: p.space_before + above,
+            space_before: p.space_before + above + p.title.as_ref().map_or(0, |t| t.space_before),
             space_after: p.space_after + below,
             keep_with_next: p.keep_with_next,
             width: p.place.body,
             page_break: p.page_break,
+            notes,
+            title: p
+                .title
+                .as_ref()
+                .map_or(0, |t| t.layout.height + t.space_after),
         },
         Some(cell) => {
             let space = look.table_space;
@@ -661,6 +1423,8 @@ pub fn block(
                 keep_with_next: cell.index == 0 && !cell.last,
                 width: p.place.body,
                 page_break: None,
+                notes,
+                title: 0,
             }
         }
     }
@@ -678,8 +1442,11 @@ pub struct Setter<'a> {
     sheet: &'a StyleSheet,
     fonts: &'a Fonts,
     hyphenation: &'a text::Hyphenation,
-    /// The story's places at each width asked for.
-    flows: HashMap<i64, Vec<story::Entry>>,
+    /// The story's places at each width asked for, by paragraph.
+    flows: HashMap<i64, HashMap<ObjectId, story::Place>>,
+    /// The footnotes poured, by their IDs: the notes the lines of a unit
+    /// set again name.
+    index: HashMap<ObjectId, usize>,
     /// What each unit was set as, by the unit and how: its paragraphs.
     made: HashMap<(usize, Widths), Vec<ParagraphLayout>>,
 }
@@ -700,7 +1467,14 @@ impl<'a> Setter<'a> {
             hyphenation,
             flows: HashMap::new(),
             made: HashMap::new(),
+            index: HashMap::new(),
         }
+    }
+
+    /// The setter, the footnotes poured being those `index` numbers.
+    pub fn with_notes(mut self, index: HashMap<ObjectId, usize>) -> Setter<'a> {
+        self.index = index;
+        self
     }
 
     /// Unit `u` of `units`, the [`units`] of `paragraphs`, set as `set`
@@ -742,14 +1516,21 @@ impl<'a> Setter<'a> {
                     laid = Some(original.clone());
                     continue;
                 }
-                let entries = self
-                    .flows
-                    .entry(width)
-                    .or_insert_with(|| story::flow(document, sheet, width).entries);
-                let Some(entry) = entries.get(k).filter(|e| e.id == original.id) else {
+                // A footnote's paragraph keeps the width it was laid out at.
+                if original.place.foot {
+                    continue;
+                }
+                let places = self.flows.entry(width).or_insert_with(|| {
+                    story::flow(document, sheet, width)
+                        .entries
+                        .into_iter()
+                        .map(|e| (e.id, e.place))
+                        .collect()
+                });
+                let Some(place) = places.get(&original.id) else {
                     continue;
                 };
-                let mut place = entry.place.clone();
+                let mut place = place.clone();
                 // Rules go with the paragraph after them, as they were laid
                 // out, on the page that's theirs.
                 place.rules = original.place.rules.clone();
@@ -786,21 +1567,32 @@ impl<'a> Setter<'a> {
     }
 
     /// The lines of unit `u` of `units`, the [`units`] of `paragraphs`, as
-    /// `set` sets them, by height: as [`paginate`]'s `set` asks.
+    /// `set` sets them, by height, and the footnotes they name: as
+    /// [`paginate`]'s `set` asks.
     pub fn lines(
         &mut self,
         paragraphs: &[ParagraphLayout],
         units: &[Range<usize>],
         u: usize,
         set: &[(usize, i64)],
-    ) -> Vec<i64> {
+    ) -> Lines {
         if units[u].is_empty() {
             // A rule is as tall at any width.
-            return vec![self.sheet.blocks.hairline.max(1)];
+            return vec![self.sheet.blocks.hairline.max(1)].into();
         }
         let look = &self.sheet.blocks;
         let laid = self.unit(paragraphs, units, u, set).to_vec();
-        block(&laid, std::slice::from_ref(&(0..laid.len())), 0, look).lines
+        let block = block(
+            &laid,
+            std::slice::from_ref(&(0..laid.len())),
+            0,
+            look,
+            &self.index,
+        );
+        Lines {
+            heights: block.lines,
+            notes: block.notes,
+        }
     }
 
     /// `paragraphs` and their `blocks` as `pages` poured them: each unit
@@ -854,7 +1646,7 @@ impl<'a> Setter<'a> {
             let unit = units[u].clone();
             let whole = 0..laid.len();
             let units_of = std::slice::from_ref(&whole);
-            let mut block = block(&laid, units_of, 0, &self.sheet.blocks);
+            let mut block = block(&laid, units_of, 0, &self.sheet.blocks, &self.index);
             // It stays the block it was, but for its lines.
             block.width = blocks[u].width;
             let was = paragraphs[unit.clone()].to_vec();
@@ -870,11 +1662,14 @@ impl<'a> Setter<'a> {
 }
 
 /// `paragraphs`, laid out in `document`'s story in `sheet`, and their
-/// `blocks`, poured into pages of `sheet`'s page styles along `chain`:
-/// those that fall on a page of another width than they were laid out for
-/// are set again there, and `paragraphs` and `blocks` hold them as
-/// they're poured. Returns the pages, and each unit set again with its
-/// block and paragraphs as they were, to put back before pouring again.
+/// `blocks`, poured into pages of `sheet`'s page styles along `chain`,
+/// the footnotes among them, `notes`, at the foot of the pages their marks
+/// fall on: those that fall on a page of another width than they were
+/// laid out for are set again there, and `paragraphs` and `blocks` hold
+/// them as they're poured. Given `resume`, pouring takes up the pages
+/// before an edit ([`paginate_with`]). Returns the pages, and each unit
+/// set again with its block and paragraphs as they were, to put back
+/// before pouring again.
 #[allow(
     clippy::too_many_arguments,
     reason = "a story, laid out, and its pages"
@@ -888,23 +1683,35 @@ pub fn pour(
     paragraphs: &mut [ParagraphLayout],
     units: &[Range<usize>],
     blocks: &mut [Block],
+    notes: &Notes,
+    resume: Option<&Resume<'_>>,
 ) -> (Vec<Filled>, Vec<Reset>) {
-    let mut setter = Setter::new(document, sheet, fonts, hyphenation);
-    let pages = paginate(chain, blocks, &mut |u, set| {
-        setter.lines(paragraphs, units, u, set)
-    });
+    let mut setter =
+        Setter::new(document, sheet, fonts, hyphenation).with_notes(notes.index.clone());
+    let poured = notes.poured();
+    let footnotes = footnotes(sheet, &poured);
+    let pages = paginate_with(
+        chain,
+        blocks,
+        &footnotes,
+        &mut |u, set| setter.lines(paragraphs, units, u, set),
+        resume,
+    );
     let was = setter.settle(chain, &pages, paragraphs, units, blocks);
     (pages, was)
 }
 
-/// Where each laid-out paragraph's text, and its list item's marker,
-/// belong in the document's [`Structure`], by block index.
+/// Where each laid-out paragraph's text, its list item's marker, and the
+/// heading set over it belong in the document's [`Structure`], by block
+/// index.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Sources {
     /// Each paragraph's block.
     pub text: Vec<u32>,
     /// Each paragraph's marker's block, if it has a marker.
     pub marker: Vec<Option<u32>>,
+    /// The block of the heading set over each paragraph, if one is.
+    pub title: Vec<Option<u32>>,
 }
 
 fn rgb((r, g, b): (u8, u8, u8)) -> Color {
@@ -1243,6 +2050,20 @@ pub fn paint_page(
                 |_| Color::BLACK,
             ));
         }
+        // A heading set over it, across the body above its first line.
+        if let Some(title) = &p.title
+            && piece.lines.start == 0
+        {
+            let room = blocks[piece.block].title;
+            let at = Point::new(origin.x, origin.y + piece.y - room);
+            let color = rgb(title.color);
+            front.extend(title.layout.paint(
+                fonts,
+                at,
+                sources.and_then(|s| s.title[k]),
+                move |_| color,
+            ));
+        }
         let at = Point::new(origin.x + p.x(), origin.y + piece.y);
         let block = sources.map(|s| s.text[k]);
         front.extend(
@@ -1283,23 +2104,108 @@ fn page_style(styles: &[PageStyle], k: usize) -> PageStyle {
         })
 }
 
-/// `pages` of `paragraphs`, as [`paginate`] poured their [`blocks`],
-/// drawn on white pages of their styles among `styles`, the sheet's: each
+/// The lines of footnote `laid` that `piece` places, the page's notes
+/// starting `top` down its body: as pieces of the note's blocks, each down
+/// from the body's top.
+pub fn note_pieces(laid: &LaidNote, piece: &NotePiece, top: i64) -> Vec<Piece> {
+    let mut y = top + piece.y;
+    let mut pieces = Vec::new();
+    for (u, block) in laid.blocks.iter().enumerate() {
+        let start = laid.starts[u];
+        let end = start + block.lines.len();
+        let (a, z) = (piece.lines.start.max(start), piece.lines.end.min(end));
+        if a >= z {
+            continue;
+        }
+        let space = if a == start { laid.spaces[u] } else { 0 };
+        pieces.push(Piece {
+            block: u,
+            lines: a - start..z - start,
+            y: y + space,
+        });
+        y += laid.note.lines[a..z].iter().sum::<i64>();
+    }
+    pieces
+}
+
+/// The footnotes at page `filled`'s foot, drawn as [`paint_page`] draws a
+/// story, the body's top left at `origin`, in a body `height` tall: the
+/// rule over them, a hairline `rule` long at the start edge in the middle
+/// of its room, and their lines, each note's blocks as `notes` has them.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "a page's notes, laid out, and where they're drawn"
+)]
+pub fn paint_notes(
+    look: &story::Blocks,
+    paragraphs: &[ParagraphLayout],
+    notes: &Notes,
+    filled: &Filled,
+    origin: Point,
+    height: i64,
+    rule: i64,
+    fonts: &Fonts,
+    pictures: &Pictures,
+    sources: Option<&Sources>,
+) -> Vec<Item> {
+    let mut items = Vec::new();
+    if filled.notes.is_empty() {
+        return items;
+    }
+    let top = height - filled.notes_height;
+    if rule > 0 {
+        items.push(Item::Fill {
+            path: scene::Path::rect(
+                origin.x,
+                origin.y + top + look.rule_space,
+                rule,
+                look.hairline.max(1),
+            ),
+            color: rgb(look.rule_color),
+        });
+    }
+    for piece in &filled.notes {
+        let Some(laid) = notes.notes.get(piece.note) else {
+            continue;
+        };
+        let pieces = note_pieces(laid, piece, top);
+        items.extend(paint_page(
+            look,
+            Poured {
+                paragraphs,
+                units: &laid.units,
+                blocks: &laid.blocks,
+                pictures,
+            },
+            &pieces,
+            origin,
+            fonts,
+            sources,
+        ));
+    }
+    items
+}
+
+/// `pages` of `paragraphs`, as [`paginate`] poured their [`blocks`] and
+/// [`notes`], drawn on white pages of their styles among `sheet`'s: each
 /// its style's size, its body within its margins, mirrored on a
 /// left-hand page where its style mirrors them, and labelled with its
 /// number as its style writes numbers, for a PDF reader to show. A blank
-/// page shows nothing. Blocks look as `look` says, and pictures are drawn
-/// where their text shows them.
+/// page shows nothing. Blocks look as the sheet says, pictures are drawn
+/// where their text shows them, and footnotes at the foot of their pages
+/// under a rule as long as their series says.
 pub fn draw(
-    styles: &[PageStyle],
-    look: &story::Blocks,
+    sheet: &StyleSheet,
     paragraphs: &[ParagraphLayout],
     pages: &[Filled],
     fonts: &Fonts,
     pictures: &Pictures,
 ) -> Vec<Page> {
+    let (styles, look) = (&sheet.pages, &sheet.blocks);
     let units = units(paragraphs);
     let blocks = blocks(paragraphs, look);
+    let notes = notes(paragraphs, look);
+    let rule = sheet.footnotes().separator;
     let (_, sources) = tagged(paragraphs);
     pages
         .iter()
@@ -1331,6 +2237,18 @@ pub fn draw(
                 &filled.pieces,
                 Point::new(style.left_of(filled.number), style.top),
                 fonts,
+                Some(&sources),
+            ));
+            page.items.extend(paint_notes(
+                look,
+                paragraphs,
+                &notes,
+                filled,
+                Point::new(style.left_of(filled.number), style.top),
+                style.body_height(),
+                rule,
+                fonts,
+                pictures,
                 Some(&sources),
             ));
             page
@@ -1399,6 +2317,13 @@ pub fn tagged(paragraphs: &[ParagraphLayout]) -> (Structure, Sources) {
             (None, None) => Role::Paragraph,
         };
         let parent = open.last().map(|o| o.1);
+        // A heading set over it, before it.
+        let title = p
+            .place
+            .title
+            .as_ref()
+            .map(|&(_, level)| push(&mut structure, Role::Heading(level), parent));
+        sources.title.push(title);
         sources.text.push(push(&mut structure, role, parent));
         sources.marker.push(label);
     }
@@ -1432,9 +2357,10 @@ pub fn automatic_with(
 ) -> Pages {
     let hyphenation = text::Hyphenation::new();
     let width = sheet.settled_page().body_width();
-    let mut paragraphs = story::lay_out(document, sheet, fonts, width);
+    let mut paragraphs = story::lay_out_paged(document, sheet, fonts, width);
     let units = units(&paragraphs);
     let mut blocks = blocks(&paragraphs, &sheet.blocks);
+    let notes = notes(&paragraphs, &sheet.blocks);
     let chain = Chain::of(sheet);
     let (pages, _) = pour(
         document,
@@ -1445,16 +2371,11 @@ pub fn automatic_with(
         &mut paragraphs,
         &units,
         &mut blocks,
+        &notes,
+        None,
     );
     Pages {
-        pages: draw(
-            &sheet.pages,
-            &sheet.blocks,
-            &paragraphs,
-            &pages,
-            fonts,
-            pictures,
-        ),
+        pages: draw(sheet, &paragraphs, &pages, fonts, pictures),
         structure: structure(&paragraphs),
     }
 }
@@ -1474,6 +2395,8 @@ mod tests {
             keep_with_next: false,
             width: WIDTH,
             page_break: None,
+            notes: Vec::new(),
+            title: 0,
         }
     }
 
@@ -1635,10 +2558,10 @@ mod tests {
     }
 
     /// The pieces of a page: their blocks and lines.
-    type Lines = Vec<(usize, usize, usize)>;
+    type PieceLines = Vec<(usize, usize, usize)>;
 
     /// Each page's style, number, whether it's blank, and its pieces.
-    fn pages_of(pages: &[Filled]) -> Vec<(usize, i64, bool, Lines)> {
+    fn pages_of(pages: &[Filled]) -> Vec<(usize, i64, bool, PieceLines)> {
         pages
             .iter()
             .map(|p| {
@@ -1656,7 +2579,7 @@ mod tests {
     }
 
     /// Pages of one width: nothing is set again.
-    fn one_width(_: usize, _: &[(usize, i64)]) -> Vec<i64> {
+    fn one_width(_: usize, _: &[(usize, i64)]) -> super::Lines {
         panic!("every page is one width")
     }
 
@@ -1775,7 +2698,7 @@ mod tests {
                 None if set[0].1 == 200 => 12,
                 None => 24,
             };
-            vec![10; lines]
+            vec![10; lines].into()
         });
         assert_eq!(asked, [(0, vec![(0, 200), (3, 100)])]);
         assert_eq!(

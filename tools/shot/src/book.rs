@@ -30,9 +30,10 @@ fn poured() -> (canvas::Pages, Vec<String>) {
     let sheet = story::StyleSheet::of(&document, &program);
     let hyphenation = text::Hyphenation::new();
     let width = sheet.settled_page().body_width();
-    let mut paragraphs = story::lay_out(&document, &sheet, fonts(), width);
+    let mut paragraphs = story::lay_out_paged(&document, &sheet, fonts(), width);
     let units = canvas::units(&paragraphs);
     let mut blocks = canvas::blocks(&paragraphs, &sheet.blocks);
+    let notes = canvas::notes(&paragraphs, &sheet.blocks);
     let chain = canvas::Chain::of(&sheet);
     let (filled, _) = canvas::pour(
         &document,
@@ -43,6 +44,8 @@ fn poured() -> (canvas::Pages, Vec<String>) {
         &mut paragraphs,
         &units,
         &mut blocks,
+        &notes,
+        None,
     );
     let captions = filled
         .iter()
@@ -68,8 +71,7 @@ fn poured() -> (canvas::Pages, Vec<String>) {
         .collect();
     let pages = canvas::Pages {
         pages: canvas::draw(
-            &sheet.pages,
-            &sheet.blocks,
+            &sheet,
             &paragraphs,
             &filled,
             fonts(),

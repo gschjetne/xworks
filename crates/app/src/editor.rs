@@ -238,6 +238,8 @@ struct Laid {
     units: Vec<std::ops::Range<usize>>,
     /// The blocks poured.
     blocks: Vec<canvas::Block>,
+    /// The footnotes poured at the foot of pages, laid out.
+    foot: canvas::Notes,
     /// The pages, each its style, number and pieces.
     pages: Vec<canvas::Filled>,
     /// Where each page's top is in the pages view, below the first's, but
@@ -525,6 +527,7 @@ impl Editor {
                 index: HashMap::new(),
                 units: Vec::new(),
                 blocks: Vec::new(),
+                foot: canvas::Notes::default(),
                 pages: Vec::new(),
                 tops: Vec::new(),
                 places: Vec::new(),
@@ -762,8 +765,16 @@ impl Editor {
         let shown = self.notes_shown(&self.laid.notes);
         let same_flow = same_main && shown == self.laid.shown;
         if !same_flow {
-            let (entries, containers) =
-                notes::weave(now, &self.sheet, &self.laid.main, &self.laid.notes, &shown);
+            // On pages, footnotes at the foot of the pages their marks are
+            // on; in a draft, the notes shown as insets under their marks.
+            let (entries, containers) = match self.view {
+                View::Pages => {
+                    notes::paged(now, &self.sheet, &self.laid.main, &self.laid.notes, width)
+                }
+                View::Draft => {
+                    notes::weave(now, &self.sheet, &self.laid.main, &self.laid.notes, &shown)
+                }
+            };
             if !same_main || shown != self.laid.shown {
                 self.laid
                     .containers
@@ -943,8 +954,9 @@ impl Editor {
             View::Pages => 0,
             View::Draft => self.draft_room(),
         };
+        let foot = canvas::notes(&paragraphs, look);
         let block = |paragraphs: &[ParagraphLayout], units: &[std::ops::Range<usize>], u| {
-            let mut block = canvas::block(paragraphs, units, u, look);
+            let mut block = canvas::block(paragraphs, units, u, look, &foot.index);
             if block.page_break.is_some() {
                 block.space_before += room;
             }
@@ -954,6 +966,10 @@ impl Editor {
             let units = std::mem::take(&mut self.laid.units);
             let mut blocks = std::mem::take(&mut self.laid.blocks);
             for &k in &todo {
+                // A footnote's paragraph is no block's.
+                if paragraphs[k].place.foot {
+                    continue;
+                }
                 let u = units.partition_point(|r| r.end <= k);
                 blocks[u] = block(&paragraphs, &units, u);
             }
@@ -982,6 +998,8 @@ impl Editor {
             &mut paragraphs,
             &units,
             &mut blocks,
+            &foot,
+            None,
         );
         let mut tops = Vec::with_capacity(pages.len());
         let mut top = 0;
@@ -1017,6 +1035,29 @@ impl Editor {
                     places[k][l] = (n, piece.y + lines[l].top - top);
                 }
             }
+            // The footnotes at its foot, each block's lines where they're
+            // drawn.
+            let foot_top = chain.frame(page.style).height - page.notes_height;
+            for note in &page.notes {
+                let laid = &foot.notes[note.note];
+                for piece in canvas::note_pieces(laid, note, foot_top) {
+                    let unit = laid.units[piece.block].clone();
+                    if paragraphs[unit.start].place.cell.is_some() {
+                        for k in unit {
+                            for (l, line) in paragraphs[k].layout.lines.iter().enumerate() {
+                                places[k][l] = (n, piece.y + pad + line.top);
+                            }
+                        }
+                        continue;
+                    }
+                    let k = unit.start;
+                    let lines = &paragraphs[k].layout.lines;
+                    let top = lines[piece.lines.start].top;
+                    for l in piece.lines.clone() {
+                        places[k][l] = (n, piece.y + lines[l].top - top);
+                    }
+                }
+            }
         }
         // The words in notes not shown, each paragraph's counted again
         // only where it changed.
@@ -1045,6 +1086,7 @@ impl Editor {
             index: std::mem::take(&mut self.laid.index),
             units,
             blocks,
+            foot,
             paragraphs,
             pages,
             tops,
@@ -2770,14 +2812,13 @@ impl Editor {
             // on the worker pool, and poured as the window pours it.
             let width = self.sheet.settled_page().body_width();
             let flow = story::flow(&self.document, &self.sheet, width);
-            // Every note, as on pages.
-            let shown: Vec<ObjectId> = flow.notes.iter().map(|n| n.note).collect();
-            let (entries, _) = notes::weave(
+            // Its footnotes at the foot of their pages.
+            let (entries, _) = notes::paged(
                 &self.document,
                 &self.sheet,
                 &flow.entries,
                 &flow.notes,
-                &shown,
+                width,
             );
             let hyphenation = self.res.hyphenation();
             let (document, sheet, fonts) = (&self.document, &self.sheet, self.res.fonts());
@@ -2787,6 +2828,7 @@ impl Editor {
                 .collect();
             let units = canvas::units(&paragraphs);
             let mut blocks = canvas::blocks(&paragraphs, look);
+            let foot = canvas::notes(&paragraphs, look);
             let (pages, _) = canvas::pour(
                 document,
                 sheet,
@@ -2796,11 +2838,12 @@ impl Editor {
                 &mut paragraphs,
                 &units,
                 &mut blocks,
+                &foot,
+                None,
             );
             return canvas::Pages {
                 pages: canvas::draw(
-                    &self.sheet.pages,
-                    look,
+                    &self.sheet,
                     &paragraphs,
                     &pages,
                     self.res.fonts(),
@@ -2811,8 +2854,7 @@ impl Editor {
         }
         canvas::Pages {
             pages: canvas::draw(
-                &self.sheet.pages,
-                look,
+                &self.sheet,
                 &self.laid.paragraphs,
                 &self.laid.pages,
                 self.res.fonts(),
@@ -3055,6 +3097,7 @@ impl Editor {
             units: &self.laid.units,
             blocks: &self.laid.blocks,
             pieces: &self.laid.pages,
+            foot: &self.laid.foot,
             pictures: &self.pictures,
             selection: (!self.collapsed()).then(|| {
                 let a = self.cursor(start);
@@ -3192,6 +3235,8 @@ pub(crate) struct ViewParts<'a> {
     pub units: &'a [std::ops::Range<usize>],
     pub blocks: &'a [canvas::Block],
     pub pieces: &'a [canvas::Filled],
+    /// The footnotes at the pages' feet, laid out.
+    pub foot: &'a canvas::Notes,
     pub pictures: &'a canvas::Pictures,
     /// The selection, as (paragraph, byte) at its start and end.
     pub selection: Option<(usize, usize, usize, usize)>,

@@ -110,6 +110,19 @@ pub(crate) fn draw(editor: &Editor, look: &Look) -> Page {
             }
         } else {
             out.items.extend(painted);
+            // The footnotes at its foot.
+            out.items.extend(canvas::paint_notes(
+                &editor.sheet().blocks,
+                parts.paragraphs,
+                parts.foot,
+                &parts.pieces[n],
+                Point::new(x + left, y + top),
+                style.body_height(),
+                editor.sheet().footnotes().separator,
+                fonts,
+                parts.pictures,
+                None,
+            ));
         }
     }
 

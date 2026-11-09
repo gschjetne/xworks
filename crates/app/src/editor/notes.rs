@@ -7,10 +7,11 @@
 //! edge, and a selection never spans the story and a note. W3's headers
 //! and footers will be levels of their own the same way.
 //!
-//! Notes are shown as insets under the paragraphs whose marks name them
-//! ([`weave`], `story::note_flow`): in a draft, the one the caret is in,
-//! or all of them with Show All Notes; on pages, all of them, until W4's
-//! second part pours footnotes at the foot of their pages.
+//! In a draft, notes are shown as insets under the paragraphs whose marks
+//! name them ([`weave`], `story::note_flow`): the one the caret is in, or
+//! all of them with Show All Notes. On pages, footnotes go at the foot of
+//! the pages their marks are on ([`paged`], `story::foot_flow`), edited
+//! there.
 
 use std::collections::{BTreeSet, HashMap};
 
@@ -66,6 +67,26 @@ pub(super) fn weave(
         }
     }
     (out, containers)
+}
+
+/// The story's laid-out entries, `main`, as pages pour them: each
+/// footnote among `notes` after the unit that holds its mark, to go at the
+/// foot of its page, across a body `width` wide ([`story::paged`]).
+/// Returns the entries and the notes' containers.
+pub(super) fn paged(
+    document: &doc::Document,
+    sheet: &StyleSheet,
+    main: &[Entry],
+    notes: &[Numbered],
+    width: i64,
+) -> (Vec<Entry>, Vec<ObjectId>) {
+    let flow = story::Flow {
+        entries: main.to_vec(),
+        containers: Vec::new(),
+        notes: notes.to_vec(),
+    };
+    let paged = story::paged(document, sheet, &flow, width);
+    (paged.entries, paged.containers)
 }
 
 /// The keys a note's mark doesn't take from the text it's typed into: a
