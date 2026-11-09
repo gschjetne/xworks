@@ -1204,7 +1204,8 @@ need the owner's decision.
   paragraph, and the reverse; a note deleted takes its definition and the
   blank line after it; ★ a new note's definition goes after the file's
   last, at the end, labelled the smallest number the file hasn't, or
-  before a definition kept as written that has its label. A definition
+  before a definition kept as written that has its label, or before HTML
+  left open that ends the story, which would take it in. A definition
   inside another is never a note's. An
   endnote, or a footnote series other than the sheet's, is refused as
   Markdown can't hold it. Written carefully, a link is written inline
