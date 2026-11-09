@@ -92,21 +92,32 @@ pub fn merge_used(
     incoming: &Document,
     used: &BTreeSet<ObjectId>,
 ) -> (Vec<Op>, HashMap<ObjectId, ObjectId>) {
-    let needed = needed(incoming, used);
+    let needed = needed(incoming, used, document);
     merge_some(document, incoming, false, Some(&needed))
 }
 
 /// The styles and parts of `document` that `used` names, and what they
 /// need: each style's base, and the styles and parts their values name,
-/// in turn. Walked without recursion, each once.
-fn needed(document: &Document, used: &BTreeSet<ObjectId>) -> BTreeSet<ObjectId> {
+/// in turn; but not for one `destination` has one of to match it, whose
+/// own then wins, chain and all, so a heading matched brings none of the
+/// page styles or parts its own names. Walked without recursion, each
+/// once.
+fn needed(
+    document: &Document,
+    used: &BTreeSet<ObjectId>,
+    destination: &Document,
+) -> BTreeSet<ObjectId> {
     let mut out = BTreeSet::new();
     let mut stack: Vec<ObjectId> = used.iter().copied().collect();
+    let none = BTreeSet::new();
     while let Some(id) = stack.pop() {
         let Some(style) = document.style(id) else {
             continue;
         };
         if !out.insert(id) {
+            continue;
+        }
+        if matching(destination, style, &none).is_some() {
             continue;
         }
         stack.extend(style.base);
