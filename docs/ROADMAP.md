@@ -767,6 +767,12 @@ flowchart LR
 - **C1 is done** (2026-11-09): the owner settled the formula language,
   formats and dates in review jcwsgc2n, and the sheet's window and CSV
   files in review tmdthe50 (ARCHITECTURE.md sections 6, 7 and 8).
+- **W4's first part is built** (2026-11-09): notes in the document,
+  schema 4, note series in the six sheets, marks numbered, the editor's
+  levels, notes as insets, copy and paste, and Markdown's footnotes as
+  notes (ARCHITECTURE.md section 6, "What M3's W4 built, part 1").
+  Pouring footnotes to their pages, numbering by page, endnotes and
+  tagged PDF are its second part, on W2's pagination.
 
 ### Exit criteria
 

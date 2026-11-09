@@ -202,11 +202,12 @@ target.
   operations. A document is always valid: the story is a tree of blocks
   of kinds that hold each other, always with a paragraph, runs covering
   their text, and styles based on their own kind without loops; a
-  snapshot that isn't valid is refused, saying why. An operation that
-  fails changes nothing; inverses restore exactly; IDs are never reused;
-  clones are O(1) snapshots that never change; rebasing converges; and
-  nothing walks the tree by recursion. It doesn't say what properties
-  mean: `story` does.
+  snapshot that isn't valid is refused, saying why. A note is held by the
+  paragraph whose mark names it, and lives and dies with its mark. An
+  operation that fails changes nothing; inverses restore exactly; IDs are
+  never reused; clones are O(1) snapshots that never change; rebasing
+  converges; and nothing walks the tree by recursion. It doesn't say what
+  properties mean: `story` does.
 - **`store`** (F2): the `.xw` file. A file under a document's name is
   always whole and opens at a committed transaction, whenever its writer
   stops; reopening gives the same document, dump and undo history; one
@@ -286,9 +287,10 @@ target.
 - **`markdown`** (S1): Markdown files as themselves. A file untouched is
   written back byte for byte, an edit changes only what it edited, what's
   written reads back as the same story, and what Markdown can't hold is
-  refused rather than lost. Nothing walks the story by recursion, and
-  reading takes time in the file's size however deep its blocks nest,
-  which stage 8 found it didn't, and made so.
+  refused rather than lost. A footnote is a note, its definition written
+  back where it was. Nothing walks the story by recursion, and reading
+  takes time in the file's size however deep its blocks nest, which stage
+  8 found it didn't, and made so.
 
 The generic shell and the tools are programs, not crates to build on;
 each has a short doc at the head of its `main.rs` saying what it does and
@@ -1111,6 +1113,104 @@ owner's review; ★ marks those that need the owner's decision.
   ms rather than 6.2 and 6.0. Pouring makes nothing for a block that
   lands on its own width, as every block of a document of one page width
   does.
+
+**What M3's W4 built, part 1** (footnotes and endnotes, before pouring;
+its plan settled in review dkvf0b3a). The choices below are the stage's
+own, open to the owner's review unless marked settled; ★ marks those that
+need the owner's decision.
+
+- **A note is a block its paragraph holds** (settled, project owner,
+  2026-11-01, review dkvf0b3a): `Kind::Note`, after Rule, holds blocks as
+  an item does, and its parent is the paragraph whose text has its mark,
+  the character U+FFFC whose run names it (`note`), as a picture's run
+  names its picture. Paragraphs gain no field, so schema 3's snapshots
+  decode as they were.
+- **Only two operations make and unmake a note:** InsertNote, its mark
+  and its blocks at once, and DeleteNote, each the other's inverse.
+  Deleting text takes the notes whose marks are in it, and its inverse
+  puts each back with its mark; splits and joins carry notes to the
+  paragraph their marks go to. Everything else that would make, move or
+  delete a note or a mark is refused: text or a property naming a note, a
+  note deleted or moved as a block, a block moved across a note's edge,
+  and a note in a note.
+- **Rebase treats a mark as one character,** the note by its ID with it:
+  a mark inserted inside another's deletion stays, as inserted text does;
+  one mark deleted by both goes once; and a deleted mark takes the edits
+  made meanwhile inside its note, as a deleted block takes its own.
+- **Schema 4** (settled, review dkvf0b3a, as the plan put it): a note, a
+  note series and the two operations are variants after schema 3's, so
+  schema 3's bytes read as schema 4's; but schema 3 can't read schema 4's,
+  so every file is schema 4, and a schema 3 build opens it read-only as
+  newer. Upgrading runs a step a schema in one SQLite transaction (1 or 2
+  to 3 as before, then 3 to 4, which reads every snapshot and log entry
+  and writes nothing), where C3's tables can add their own. A file the
+  last schema 3 code wrote is kept in `spec/format/fixtures/m3.xw`.
+- **Note series are named parts** (`StyleKind::Notes`, after List): a
+  sheet file's `notes`, each its numbering (figures, letters, Roman
+  numerals or symbols), when it restarts (document, section or page),
+  where its notes go (page, section or document), the character style of
+  its marks' numbers (Note Reference), the paragraph style of its text
+  (Note Text), its separator's length, the most of a page its notes take,
+  and the heading over endnotes ("Notes"). A sheet from before notes
+  takes the program's series, but for their text's style. ★ The sheets'
+  series: Neutral numbers footnotes 1, 2, 3 through the document and
+  endnotes i, ii, iii, so the two are told apart; Book restarts both at
+  each chapter; Literary marks footnotes with symbols, restarting each
+  page; Modern, Technical and Manuscript number through the document;
+  every sheet lets notes take two thirds of a page (660 thousandths).
+  The six sheets' new versions (Neutral, Book and Literary 4, the last
+  two after W2's 3; Modern, Technical and Manuscript 3) keep their
+  earlier ones in `spec/styles/versions/`, and the Style tab's "Neutral,
+  version 4" changes chrome-style-scrolled. The series aren't in the
+  Style tab yet.
+- **Numbers are counted, never stored:** the flow numbers each series's
+  marks in reading order, restarting by section at each heading of level
+  1. A paragraph's place holds its marks' numbers, so the layout cache,
+  which compares places, lays a paragraph out again exactly where a
+  number changes. A restart by page counts by document until part 2
+  pours notes onto pages.
+- **A mark is an inline object,** as a picture is: its number in Note
+  Reference, raised a third of the size of the text it's in, as wide as
+  the number. ★ Its size is the style's own, in points, not relative to
+  the text's, so a mark in a heading is as small as one in the body.
+- **The editor has levels,** the story and each note, told by the
+  caret's paragraph (settled, review dkvf0b3a): ★ Enter on a selected
+  mark, or a click on it, goes into its note, and Escape comes back out
+  after the mark; Enter with the caret beside a mark splits the paragraph
+  as anywhere else. The arrows, Delete and Backspace never cross a note's edge, a
+  selection never spans two levels, and Select All selects the level's
+  text. Deleting a mark deletes its note as one step. W3's headers can be
+  levels the same way. ★ Insert Footnote (Ctrl+Alt+F) and Insert
+  Endnote (Ctrl+Alt+D), as Word has them, Convert Note and Show All Notes
+  are at the end of Insert and in View until the chrome places them.
+- **Notes show as insets** under the paragraph whose mark names them, a
+  quote's indent in with a bar at its edge and the number as its first
+  paragraph's marker: in a draft the note the caret is in, or all with
+  Show All Notes (settled, review 65vs1375); on pages, for now, all of
+  them, until part 2 pours footnotes to the foot of their pages and
+  endnotes to their place. ★ The status bar counts the words in notes
+  apart ("17 words, 9 in notes").
+- **Copy and paste carry notes:** a copy keeps the notes whose marks it
+  has, and inside a note copies the note's blocks; a paste brings copies
+  of them by fresh IDs, numbered afresh where they land, and leaves the
+  marks out pasted into a note. Text typed after a mark is plain text.
+- **Markdown's footnotes are notes** (settled, review dkvf0b3a): a
+  reference with its definition is a mark, the definition's blocks the
+  note's in Note Text, and its label kept (`label`). A label is matched
+  case folded. A repeated reference, and a definition nothing outside a
+  definition refers to, or that repeats a label, or is inside another,
+  stay as written. A file untouched is written back byte for byte; a note
+  edited rewrites its definition whole, in place, and not its mark's
+  paragraph, and the reverse; a note deleted takes its definition and the
+  blank line after it; ★ a new note's definition goes after the file's
+  last, at the end, labelled the smallest number the file hasn't, or
+  before a definition kept as written that has its label. A definition
+  inside another is never a note's. An
+  endnote, or a footnote series other than the sheet's, is refused as
+  Markdown can't hold it. Written carefully, a link is written inline
+  rather than by its reference, which a label beginning `^` may not read
+  back as. pulldown-cmark's own footnote examples are fetched by hash
+  with CommonMark's and tested.
 
 **What M2's stage 9 built** (a document's own styles). The choices below
 are the stage's own, open to the owner's review unless marked settled.
