@@ -1275,6 +1275,19 @@ settled; ★ marks those that need the owner's decision.
   labels its text refers to. The keystroke takes 4.3 and 4.5 ms (median)
   rather than 10.1 and 10.1, its update 3.6 and 3.8 ms rather than 9.4
   and 9.3, under WSL with render-cpu, run in turn twice.
+- **What a writer keeps between writings writes what a fresh one would:**
+  a property test edits files with footnotes, numbered and named, again
+  and again through one `markdown::File`, typing (references' brackets
+  too) in paragraphs with and without marks and in notes, inserting and
+  deleting notes, splitting and joining paragraphs and deleting text that
+  holds marks, and checks each writing against a writer that never wrote;
+  the fuzz target makes the edits its input ends with. They found
+  paragraphs written before written again as made where a note deleted
+  changed how they read back: what was made is now written again only
+  while the notes' labels and the definitions text may name are as they
+  were. And a new note's number now passes every `[^label]` in text kept
+  as written, which a definition would make a reference, as a number
+  typed into a definition nothing refers to showed.
 - **Notes are tagged as notes:** a note's blocks are a Note after the
   block its mark is in, its number its label, as PDF/UA asks of
   footnotes and endnotes; endnotes' title is a heading.
