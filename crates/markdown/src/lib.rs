@@ -188,10 +188,16 @@ pub(crate) struct NoteSource {
     pub prefix: String,
 }
 
-/// `s` case folded, nearly as CommonMark matches labels: lowercase, and
+/// `s` case folded, nearly as CommonMark matches labels: each run of
+/// spaces, tabs, line endings, vertical tabs and form feeds one space,
+/// none at either end, as pulldown-cmark makes a label; lowercase; and
 /// `ß` and `ẞ` as `ss`.
 pub(crate) fn fold(s: &str) -> String {
-    s.to_lowercase().to_uppercase().to_lowercase()
+    let words: Vec<&str> = s
+        .split(['\t', '\n', '\u{b}', '\u{c}', '\r', ' '])
+        .filter(|w| !w.is_empty())
+        .collect();
+    words.join(" ").to_lowercase().to_uppercase().to_lowercase()
 }
 
 impl File {
