@@ -753,8 +753,6 @@ pub fn paginate_with(
             pour.place_carried();
         }
     }
-    // The pages from before the edit a page past it may start as, by where
-    // they start, in order.
     // The pages from before the edit a page past it may start as: those
     // from `from` on, by where they start, in order, looked at in turn.
     let mut next_candidate = resume.map_or(0, |r| r.from);
@@ -923,11 +921,10 @@ pub fn paginate_with(
         };
 
         // The lines that fit, with their notes, and how many to take of
-        // them; the notes' height after each; and, where the last that fits
+        // them; the notes' height with theirs; and, where the last that fits
         // does only with its last note split, how many of that note's lines.
         let mut fit = 0;
         let mut height_of = before;
-        let mut areas: Vec<(i64, Option<usize>)> = Vec::new();
         let mut area = page.notes_height;
         let mut last_note = page.notes.last().map(|p| p.note);
         let mut split: Option<(usize, usize)> = None;
@@ -945,7 +942,6 @@ pub fn paginate_with(
             if pour.y + height_of + lines[l] + a <= frame.height && (here.is_empty() || a <= room) {
                 height_of += lines[l];
                 (area, last_note) = (a, last);
-                areas.push((area, last_note));
                 fit += 1;
                 continue;
             }
@@ -975,7 +971,6 @@ pub fn paginate_with(
                     height_of += lines[l];
                     area = h;
                     last_note = Some(note);
-                    areas.push((area, last_note));
                     fit += 1;
                     split = Some((note, take));
                 }
@@ -1006,7 +1001,7 @@ pub fn paginate_with(
                         .take(ORPHANS)
                         .sum()
                 };
-                let notes = areas.last().map_or(page.notes_height, |a| a.0);
+                let notes = area;
                 if pour.y
                     + height_of
                     + notes
