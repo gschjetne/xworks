@@ -1288,6 +1288,19 @@ settled; ★ marks those that need the owner's decision.
   were. And a new note's number now passes every `[^label]` in text kept
   as written, which a definition would make a reference, as a number
   typed into a definition nothing refers to showed.
+- **A note deleted while a repeat uses its label keeps its definition**
+  (W4's coordinator, 2026-11-09, for the owner's review): in Markdown
+  terms one reference was deleted, not the footnote. The definition stays
+  in the file byte for byte where it was, a definition kept as written
+  that the repeat refers to, and nothing is asked; read again, the repeat
+  is that footnote's reference. Deleting text that holds the mark keeps
+  it alike, undoing brings the note back as it was, and once no repeat
+  uses it, it goes; a repeat naming nothing is still refused. The
+  property test checks a note deleted by its mark never has a story that
+  was written refused (it found repeats side by side, one run, whose
+  labels are now each found), as does the fuzz target, but for what the
+  mark's line has that can't be written afresh anyway, as a NUL the
+  reader kept, which typing where the mark was shows.
 - **Notes are tagged as notes:** a note's blocks are a Note after the
   block its mark is in, its number its label, as PDF/UA asks of
   footnotes and endnotes; endnotes' title is a heading.
