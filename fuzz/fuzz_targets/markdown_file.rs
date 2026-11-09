@@ -3,8 +3,15 @@
 //! or unbounded memory; a story read is written back untouched as the
 //! same bytes; and written afresh, as a new file, it reads back as the
 //! same story, its footnotes' notes too (M3's W4), each a definition
-//! after the rest. Seed it with spec/markdown/files/, whose footnotes.md
-//! has notes in paragraphs, quotes and tables' cells:
+//! after the rest.
+//!
+//! The bytes after the input's last NUL, if it has one, are edits, four
+//! bytes each, at most eight (crates/markdown/tests/edits): each made in
+//! turn and written through the file that wrote the story untouched, as
+//! typing writes, which writes what a writer that never wrote it does.
+//!
+//! Seed it with spec/markdown/files/, whose footnotes.md has notes in
+//! paragraphs, quotes and tables' cells:
 //!
 //! ```text
 //! cargo +nightly fuzz run markdown_file corpus/markdown_file ../spec/markdown/files
@@ -18,6 +25,9 @@ use libfuzzer_sys::fuzz_target;
 use markdown::{File, Settings, What};
 use story::{SheetSpec, StyleSheet};
 
+#[path = "../../crates/markdown/tests/edits/mod.rs"]
+mod edits;
+
 /// Neutral, which Markdown files take, as objects and resolved.
 fn neutral() -> &'static (Vec<(doc::ObjectId, doc::Object)>, StyleSheet) {
     static NEUTRAL: OnceLock<(Vec<(doc::ObjectId, doc::Object)>, StyleSheet)> = OnceLock::new();
@@ -27,7 +37,11 @@ fn neutral() -> &'static (Vec<(doc::ObjectId, doc::Object)>, StyleSheet) {
     })
 }
 
-fuzz_target!(|data: &[u8]| {
+fuzz_target!(|input: &[u8]| {
+    let (data, script) = match input.iter().rposition(|&b| b == 0) {
+        Some(at) => (&input[..at], &input[at + 1..]),
+        None => (input, &[][..]),
+    };
     let (objects, sheet) = neutral();
     let settings = Settings {
         sheet: objects,
@@ -45,6 +59,18 @@ fuzz_target!(|data: &[u8]| {
         written == data,
         "a story read untouched writes back as it was"
     );
+    let mut document = read.document.clone();
+    for edit in script.chunks_exact(4).take(8) {
+        let edit = [edit[0], edit[1], edit[2], edit[3]];
+        if edits::apply(&mut document, edit).is_none() {
+            continue;
+        }
+        assert_eq!(
+            file.write(&document, sheet),
+            read.file.clone().write(&document, sheet),
+            "an edit written through the file is written as afresh"
+        );
+    }
     // What pulldown-cmark reads as nothing is kept as it was written, but
     // where it's written afresh it may read as something: only stories
     // without it are checked to read back the same.
