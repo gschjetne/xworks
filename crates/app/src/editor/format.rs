@@ -507,7 +507,7 @@ impl Editor {
         let style = self.page_at(n);
         let (x, _) = self.page_origin(n);
         let start = x + self.body_of(n).0;
-        let k = self.index_of(self.focus.paragraph);
+        let k = self.laid_index(self.focus.paragraph);
         let laid = &self.laid.paragraphs[k];
         let paragraph = self.paragraph(self.focus.paragraph);
         let own = story::indents_at(paragraph, &self.sheet, &laid.place);

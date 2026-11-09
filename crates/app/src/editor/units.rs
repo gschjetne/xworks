@@ -90,13 +90,15 @@ impl Editor {
         if let Some(c) = self.unit_move(k, cursor, unit, forward) {
             return self.position(k, c);
         }
+        // The next paragraph, or the one before, in its level.
         let ids = self.ids();
+        let at = self.index_of(p.paragraph);
         let next = if forward {
-            k.checked_add(1).filter(|&n| n < ids.len())
+            at.checked_add(1).filter(|&n| n < ids.len())
         } else {
-            k.checked_sub(1)
+            at.checked_sub(1)
         };
-        let Some(n) = next else {
+        let Some(n) = next.map(|n| self.laid_index(ids[n])) else {
             return p;
         };
         if forward && unit == Unit::Word && !self.res.mac {

@@ -130,6 +130,17 @@
         // the caret, the new one starting a page; Ctrl+Enter, as Word,
         // Writer and Google Docs have it (review jy4a2tx5).
         (id: "page-break", title: "Page &Break", shortcut: Some("Primary+Enter")),
+        // Notes (M3's W4; review 65vs1375): a footnote's or an endnote's
+        // mark at the selection's end, and the caret in the note, as Word
+        // and Writer have their shortcuts; the note the caret is in made
+        // the other kind; and every note open in a draft, not only the one
+        // the caret is in. Enter on a mark goes into its note and Escape
+        // comes back out. They're at the end of Insert, and Show All Notes
+        // in View, until the designed chrome places them.
+        (id: "insert-footnote", title: "&Footnote", shortcut: Some("Primary+Alt+F")),
+        (id: "insert-endnote", title: "&Endnote", shortcut: Some("Primary+Alt+D")),
+        (id: "convert-note", title: "Con&vert Note"),
+        (id: "show-notes", title: "Show All &Notes"),
 
         // The document's own stylesheet (M2's stage 9; project owner,
         // 2026-10-24, review 30dmn1js): the selection's own formatting
@@ -284,10 +295,13 @@
         (title: "&Edit", items: ["undo", "redo", "-", "cut", "copy", "paste", "-", "select-all"]),
         (title: "&View", items: [
             "view-draft", "view-pages", "-",
-            "toggle-inspector", "toggle-ruler", ">units", "show-formatting", "-",
+            "toggle-inspector", "toggle-ruler", ">units", "show-formatting", "show-notes", "-",
             "command-palette",
         ]),
-        (title: "&Insert", items: ["insert-picture", "insert-table", "insert-rule", "page-break"]),
+        (title: "&Insert", items: [
+            "insert-picture", "insert-table", "insert-rule", "page-break", "-",
+            "insert-footnote", "insert-endnote", "convert-note",
+        ]),
         (title: "F&ormat", items: [
             "bold", "italic", "strikethrough", "code", "-",
             "style-body", "style-heading-1", "style-heading-2", "style-heading-3", "style-code",

@@ -191,12 +191,16 @@ impl Editor {
         *clip = Some(fragment);
     }
 
-    /// The selection, as a fragment kept beside `text`.
+    /// The selection, as a fragment kept beside `text`: in a note, the
+    /// note's blocks as the fragment's story's; and with the notes whose
+    /// marks it copies.
     fn fragment(&self, text: &str) -> Option<Fragment> {
         let doc = &self.document;
         let (start, end) = self.ordered();
         let (first, last) = (start.paragraph, end.paragraph);
         let root = doc.root();
+        // The level it's copied from: the story, or a note.
+        let top = self.level().unwrap_or(root);
         // The blocks between, whole; the first and last paragraphs; and
         // the containers around them.
         let mut included: BTreeSet<ObjectId> = BTreeSet::new();
@@ -209,7 +213,7 @@ impl Editor {
             included.insert(p);
             let mut at = doc.parent(p);
             while let Some(x) = at
-                && x != root
+                && x != top
             {
                 included.insert(x);
                 at = doc.parent(x);
@@ -238,9 +242,12 @@ impl Editor {
         let mut objects = vec![(
             root,
             Object::Story(Story {
-                blocks: held(doc.children(root)),
+                blocks: held(doc.children(top)),
             }),
         )];
+        // The notes the stretches of the first and last paragraphs copy
+        // the marks of, whole.
+        let mut notes: Vec<ObjectId> = Vec::new();
         let mut kept = HashMap::new();
         let mut linked = HashMap::new();
         let folder = self
@@ -259,19 +266,33 @@ impl Editor {
                             if id == last { end.offset } else { p.len() },
                         )
                     };
-                    let p = stretch(p, from, to);
+                    let mut p = stretch(p, from, to);
                     for run in &p.runs {
                         self.keep_picture(&run.props, &folder, &mut kept, &mut linked);
+                        if (id == first || id == last)
+                            && let Some(note) = doc::mark_of(&run.props)
+                        {
+                            notes.push(note);
+                        }
+                    }
+                    if p.parent == top {
+                        p.parent = root;
                     }
                     Object::Paragraph(p)
                 }
                 Object::Block(b) => Object::Block(Block {
                     children: held(&b.children),
+                    parent: if b.parent == top { root } else { b.parent },
                     ..b.clone()
                 }),
                 _ => continue,
             };
             objects.push((id, object));
+        }
+        for note in notes {
+            for id in doc.subtree(note) {
+                objects.push((id, doc.object(id)?.clone()));
+            }
         }
         objects.extend(story::sheet_objects(doc));
         let next_id = objects.iter().map(|(id, _)| id.0).max().unwrap_or(0) + 1;
@@ -360,7 +381,9 @@ impl Editor {
         ops.extend(styles);
         let mut brought = Brought::default();
         let header = story::style_with_role(&scratch, story::TABLE_HEADER);
-        let Some(pasted) = self.pasted(&fragment, &map, header, &mut brought) else {
+        // Into a note, which can't hold notes: without them.
+        let notes = self.level().is_none();
+        let Some(pasted) = self.pasted(&fragment, &map, header, &mut brought, notes) else {
             return true;
         };
         // A cell is never joined to text outside its table; a cell alone
@@ -404,13 +427,15 @@ impl Editor {
     /// along, or left out, as [`Editor::bring_picture`] says. A table's
     /// first row's cells take this document's Table Header, `header`,
     /// where they name no style or the default one, as Insert Table makes
-    /// them.
+    /// them. Its notes come with their marks, numbered afresh where they
+    /// land, if `notes` lets them; otherwise their marks are left out.
     fn pasted(
         &self,
         fragment: &Fragment,
         map: &HashMap<ObjectId, ObjectId>,
         header: Option<ObjectId>,
         brought: &mut Brought,
+        notes: bool,
     ) -> Option<Document> {
         let from = &fragment.copied;
         let root = from.root();
@@ -419,9 +444,12 @@ impl Editor {
         let mut index: HashMap<ObjectId, usize> = HashMap::new();
         let mut tables = Vec::new();
         for id in from.subtree(root) {
+            if !notes && from.note_of(id).is_some() {
+                continue;
+            }
             let object = match from.object(id)? {
                 Object::Paragraph(p) => {
-                    Object::Paragraph(self.pasted_paragraph(fragment, p, map, brought))
+                    Object::Paragraph(self.pasted_paragraph(fragment, p, map, brought, notes))
                 }
                 Object::Block(b) => {
                     if b.kind == Kind::Table {
@@ -466,20 +494,31 @@ impl Editor {
 
     /// Paragraph `p` of the fragment as it pastes here: its own properties
     /// and its runs' mapped by `map`; its pictures brought along, or left
-    /// out with their characters; and control characters but tabs and line
-    /// breaks left out.
+    /// out with their characters; its notes' marks kept, naming the notes
+    /// in the fragment, which come with them, or with `notes` false left
+    /// out; and control characters but tabs and line breaks left out.
     fn pasted_paragraph(
         &self,
         fragment: &Fragment,
         p: &Paragraph,
         map: &HashMap<ObjectId, ObjectId>,
         brought: &mut Brought,
+        notes: bool,
     ) -> Paragraph {
         let mut text = String::new();
         let mut runs: Vec<Run> = Vec::new();
         let mut letters = p.text.chars();
         for run in &p.runs {
             let piece: Vec<char> = letters.by_ref().take(run.len as usize).collect();
+            if let Some(note) = doc::mark_of(&run.props) {
+                if notes {
+                    let mut props = mapped(&run.props, map);
+                    props.insert(keys::NOTE.to_string(), Value::Ref(note));
+                    text.push(OBJECT);
+                    runs.push(Run::new(1, props));
+                }
+                continue;
+            }
             let mut props = mapped(&run.props, map);
             let mut picture = false;
             if props.contains_key(keys::PICTURE) {

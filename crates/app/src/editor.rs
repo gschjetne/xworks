@@ -23,6 +23,7 @@ mod file;
 mod format;
 mod links;
 mod markdown;
+mod notes;
 mod pages;
 mod part;
 mod pictures;
@@ -253,6 +254,21 @@ struct Laid {
     /// the story's width, put back before it's laid out again, so a layout
     /// kept is always one for the width it's kept for.
     reset: Vec<canvas::Reset>,
+    /// The story's own paragraphs, as its flow places them, which the
+    /// notes shown are woven into to make `entries`.
+    main: Vec<story::Entry>,
+    /// The notes the story's marks name, numbered, in their marks' order.
+    notes: Vec<story::Numbered>,
+    /// The notes shown, as insets under their marks' paragraphs.
+    shown: Vec<ObjectId>,
+    /// Each level's paragraphs in reading order: the story's, under
+    /// `None`, and each note's shown, under its ID; and each paragraph's
+    /// place in its level's.
+    levels: HashMap<Option<ObjectId>, Vec<ObjectId>>,
+    level_index: HashMap<ObjectId, usize>,
+    /// The words in notes that aren't shown, each paragraph's, counted
+    /// when it changed.
+    note_words: HashMap<ObjectId, usize>,
 }
 
 /// A panel of things to choose from, such as documents to open: each
@@ -306,6 +322,9 @@ pub struct Editor {
     /// Whether direct formatting is tinted in the text (View, Show Direct
     /// Formatting): off until the person turns it on.
     show_formatting: bool,
+    /// Whether every note is open in a draft (Show All Notes), not only
+    /// the one the caret is in.
+    show_notes: bool,
     history: History,
     laid: Laid,
     anchor: Position,
@@ -495,6 +514,7 @@ impl Editor {
             sheet,
             sheet_of: document.clone(),
             show_formatting: false,
+            show_notes: false,
             laid: Laid {
                 document: Document::new(),
                 paragraphs: Vec::new(),
@@ -510,6 +530,12 @@ impl Editor {
                 places: Vec::new(),
                 words: Vec::new(),
                 reset: Vec::new(),
+                main: Vec::new(),
+                notes: Vec::new(),
+                shown: Vec::new(),
+                levels: HashMap::new(),
+                level_index: HashMap::new(),
+                note_words: HashMap::new(),
             },
             document,
             history,
@@ -648,14 +674,33 @@ impl Editor {
             .expect("a paragraph of the document")
     }
 
-    /// Paragraph `id`'s place in the story's reading order.
+    /// Paragraph `id`'s place in its level's reading order: the story's,
+    /// or its note's.
     fn index_of(&self, id: ObjectId) -> usize {
+        self.laid.level_index.get(&id).copied().unwrap_or(0)
+    }
+
+    /// Paragraph `id`'s place among those laid out, as shown.
+    fn laid_index(&self, id: ObjectId) -> usize {
         self.laid.index.get(&id).copied().unwrap_or(0)
     }
 
-    /// The story's paragraphs in reading order.
+    /// The paragraphs of the caret's level in reading order: the story's,
+    /// or the note's it's in.
     fn ids(&self) -> &[ObjectId] {
-        &self.laid.ids
+        self.laid
+            .levels
+            .get(&self.level())
+            .map_or(&[], |ids| ids.as_slice())
+    }
+
+    /// The story's own paragraphs in reading order, whichever level the
+    /// caret is in.
+    fn main_ids(&self) -> &[ObjectId] {
+        self.laid
+            .levels
+            .get(&None)
+            .map_or(&[], |ids| ids.as_slice())
     }
 
     // ---- layout
@@ -695,17 +740,37 @@ impl Editor {
         // the selection is ordered by it from here on.
         // A paragraph whose style changed may number the headings after
         // it otherwise.
+        // So may one whose marks changed, numbering the notes after it.
         let restyled = |id: &ObjectId| match (was.paragraph(*id), now.paragraph(*id)) {
-            (Some(a), Some(b)) => a.props.get(keys::STYLE) != b.props.get(keys::STYLE),
+            (Some(a), Some(b)) => {
+                a.props.get(keys::STYLE) != b.props.get(keys::STYLE)
+                    || ((a.has_marks() || b.has_marks()) && was.notes(*id) != now.notes(*id))
+            }
             _ => false,
         };
-        let same_flow = !all
+        let same_main = !all
             && !self.laid.containers.is_empty()
             && self.laid.containers.iter().all(|&c| unchanged(c))
             && !now.changed_since(&was).iter().any(restyled);
-        if !same_flow {
+        if !same_main {
             let flow = story::flow(now, &self.sheet, width);
-            self.laid.ids = flow.entries.iter().map(|e| e.id).collect();
+            self.laid.main = flow.entries;
+            self.laid.notes = flow.notes;
+            self.laid.containers = flow.containers;
+        }
+        // The notes shown, woven in after their marks' paragraphs.
+        let shown = self.notes_shown(&self.laid.notes);
+        let same_flow = same_main && shown == self.laid.shown;
+        if !same_flow {
+            let (entries, containers) =
+                notes::weave(now, &self.sheet, &self.laid.main, &self.laid.notes, &shown);
+            if !same_main || shown != self.laid.shown {
+                self.laid
+                    .containers
+                    .retain(|&c| !now.is_note(c) && now.note_of(c).is_none());
+                self.laid.containers.extend(containers);
+            }
+            self.laid.ids = entries.iter().map(|e| e.id).collect();
             self.laid.index = self
                 .laid
                 .ids
@@ -713,8 +778,17 @@ impl Editor {
                 .enumerate()
                 .map(|(i, &id)| (id, i))
                 .collect();
-            self.laid.entries = flow.entries;
-            self.laid.containers = flow.containers;
+            let mut levels: HashMap<Option<ObjectId>, Vec<ObjectId>> = HashMap::new();
+            let mut level_index = HashMap::with_capacity(entries.len());
+            for e in &entries {
+                let ids = levels.entry(e.place.note).or_default();
+                level_index.insert(e.id, ids.len());
+                ids.push(e.id);
+            }
+            self.laid.levels = levels;
+            self.laid.level_index = level_index;
+            self.laid.entries = entries;
+            self.laid.shown = shown;
         }
         let entries = std::mem::take(&mut self.laid.entries);
         let composing = !self.composition.is_empty();
@@ -944,6 +1018,24 @@ impl Editor {
                 }
             }
         }
+        // The words in notes not shown, each paragraph's counted again
+        // only where it changed.
+        let mut note_words = HashMap::new();
+        for n in &self.laid.notes {
+            if self.laid.shown.contains(&n.note) {
+                continue;
+            }
+            for id in self.document.subtree(n.note) {
+                let Some(p) = self.document.paragraph(id) else {
+                    continue;
+                };
+                let count = match self.laid.note_words.get(&id) {
+                    Some(&count) if unchanged(id) => count,
+                    _ => story::word_count(p, &self.sheet),
+                };
+                note_words.insert(id, count);
+            }
+        }
         self.laid = Laid {
             document: self.document.clone(),
             entries,
@@ -959,6 +1051,12 @@ impl Editor {
             places,
             words,
             reset,
+            main: std::mem::take(&mut self.laid.main),
+            notes: std::mem::take(&mut self.laid.notes),
+            shown: std::mem::take(&mut self.laid.shown),
+            levels: std::mem::take(&mut self.laid.levels),
+            level_index: std::mem::take(&mut self.laid.level_index),
+            note_words,
         };
     }
 
@@ -1389,14 +1487,22 @@ impl Editor {
         self.order(self.anchor) == self.order(self.focus)
     }
 
-    /// Moves the caret to `p`, extending the selection with `extend`.
+    /// Moves the caret to `p`, extending the selection with `extend`: but
+    /// never across a note's edge, as a selection is in one level. A note
+    /// it goes into, or out of, opens or closes in a draft.
     fn go(&mut self, p: Position, extend: bool) {
+        if extend && self.level_of(p.paragraph) != self.level_of(self.anchor.paragraph) {
+            return;
+        }
         self.focus = p;
         if !extend {
             self.anchor = p;
         }
         self.typing = None;
         self.pending.clear();
+        if !self.laid.index.contains_key(&p.paragraph) || self.shown_changed() {
+            self.relayout(false);
+        }
     }
 
     /// The selected text, paragraphs ending in newlines but the last, as
@@ -1441,9 +1547,10 @@ impl Editor {
             return Some(self.position(k, c));
         }
         // Past the paragraph's edge: on to the next paragraph in its
-        // reading direction, or back to the one before.
+        // reading direction, or back to the one before, in its level.
         let forward = right == (layout.direction() == text::Direction::Ltr);
         let ids = self.ids();
+        let k = self.index_of(p.paragraph);
         if forward {
             let next = *ids.get(k + 1)?;
             Some(Position {
@@ -1482,9 +1589,14 @@ impl Editor {
                 })
                 .unwrap_or(unit.end - 1)
         };
-        // The blocks below and above that have text: past rules.
-        let below = (u + 1..units.len()).find(|&v| !units[v].is_empty());
-        let above = (0..u).rev().find(|&v| !units[v].is_empty());
+        // The blocks below and above that have text, in its level: past
+        // rules, and past notes or what's around them.
+        let level = self.laid.paragraphs[k].place.note;
+        let ours = |v: &usize| {
+            !units[*v].is_empty() && self.laid.paragraphs[units[*v].start].place.note == level
+        };
+        let below = (u + 1..units.len()).find(ours);
+        let above = (0..u).rev().find(ours);
         let (k, line) = if down {
             if line + 1 < layout.lines.len() {
                 (k, line + 1)
@@ -1569,10 +1681,20 @@ impl Editor {
             }
             Key::Backspace | Key::Delete => self.delete(key == Key::Delete),
             Key::Enter if modifiers.shift => self.insert_text("\u{2028}"),
+            // On a note's mark, into its note.
+            Key::Enter if self.selected_mark().is_some() => {
+                if let Some(note) = self.selected_mark() {
+                    self.enter_note(note);
+                }
+            }
             Key::Enter => self.split(),
+            // Out of a note, after its mark; elsewhere, the selection
+            // collapses.
             Key::Escape => {
-                let focus = self.focus;
-                self.go(focus, false);
+                if !self.leave_note() {
+                    let focus = self.focus;
+                    self.go(focus, false);
+                }
             }
             // In a list item or a table's cell, Tab moves through the tree;
             // elsewhere it types a tab.
@@ -1736,10 +1858,11 @@ impl Editor {
             }
             pos += run.len;
         }
-        // Text typed after a picture is text.
+        // Text typed after a picture, or a note's mark, is text.
         for key in keys::PICTURES {
             props.remove(key);
         }
+        props.remove(keys::NOTE);
         for (k, v) in &self.pending {
             match v {
                 Value::Bool(false) => {
@@ -2458,6 +2581,8 @@ impl Editor {
             "save-version" | "paste" | "bold" | "italic" | "strikethrough" | "code"
             | "list-bullets" | "list-numbers" | "list-tasks" | "quote" | "insert-table"
             | "insert-rule" | "insert-picture" | "page-break" => writable,
+            "insert-footnote" | "insert-endnote" => writable && self.level().is_none(),
+            "convert-note" => writable && self.level().is_some(),
             "task-toggle" => writable && self.task_at_caret().is_some(),
             "clear-formatting" => writable && self.has_formatting_to_clear(),
             "redefine-style" | "new-style" | "replace-stylesheet" => {
@@ -2483,6 +2608,7 @@ impl Editor {
             "view-draft" => self.view == View::Draft,
             "view-pages" => self.view == View::Pages,
             "show-formatting" => self.show_formatting,
+            "show-notes" => self.show_notes,
             _ => {
                 id.strip_prefix("style-")
                     .is_some_and(|style| self.style_id() == style)
@@ -2518,6 +2644,10 @@ impl Editor {
             "move-to" => effects.push(Effect::Choose(Choice::MoveTo)),
             "quit" => effects.push(Effect::Quit),
             "show-formatting" => self.show_formatting = !self.show_formatting,
+            "show-notes" => self.toggle_notes(),
+            "insert-footnote" => self.insert_note(false),
+            "insert-endnote" => self.insert_note(true),
+            "convert-note" => self.convert_note(),
             "view-draft" | "view-pages" => {
                 let view = if id == "view-draft" {
                     View::Draft
@@ -2640,10 +2770,18 @@ impl Editor {
             // on the worker pool, and poured as the window pours it.
             let width = self.sheet.settled_page().body_width();
             let flow = story::flow(&self.document, &self.sheet, width);
+            // Every note, as on pages.
+            let shown: Vec<ObjectId> = flow.notes.iter().map(|n| n.note).collect();
+            let (entries, _) = notes::weave(
+                &self.document,
+                &self.sheet,
+                &flow.entries,
+                &flow.notes,
+                &shown,
+            );
             let hyphenation = self.res.hyphenation();
             let (document, sheet, fonts) = (&self.document, &self.sheet, self.res.fonts());
-            let mut paragraphs: Vec<ParagraphLayout> = flow
-                .entries
+            let mut paragraphs: Vec<ParagraphLayout> = entries
                 .par_iter()
                 .map(|e| story::lay_out_at(document, e.id, &e.place, sheet, fonts, &hyphenation))
                 .collect();
@@ -2827,6 +2965,15 @@ impl Editor {
             self.check(item, !done);
             return Vec::new();
         }
+        // A note's mark, clicked, goes into its note.
+        if count <= 1
+            && !shift
+            && let Some(note) = self.mark_at(x, y)
+        {
+            self.enter_note(note);
+            self.reveal();
+            return Vec::new();
+        }
         let target = self.hit(x, y);
         match count {
             0 | 1 => {
@@ -3007,7 +3154,20 @@ impl Editor {
     /// What the status bar says: the page, or that it's a draft, the
     /// style and size at the caret, and the document's words.
     pub fn status(&self) -> String {
-        let words: usize = self.laid.words.iter().sum();
+        // The story's words, and those in notes apart.
+        let (mut words, mut in_notes) = (0, 0);
+        for (entry, count) in self.laid.entries.iter().zip(&self.laid.words) {
+            match entry.place.note {
+                None => words += count,
+                Some(_) => in_notes += count,
+            }
+        }
+        in_notes += self.laid.note_words.values().sum::<usize>();
+        let words = if self.laid.notes.is_empty() {
+            format!("{words} words")
+        } else {
+            format!("{words} words, {in_notes} in notes")
+        };
         let p = self.paragraph(self.focus.paragraph);
         let style = &self.sheet.style_of(p).name;
         let place = match self.view {
@@ -3015,7 +3175,7 @@ impl Editor {
             View::Draft => "Draft".to_string(),
         };
         format!(
-            "{place}   ·   {style}   ·   {} pt   ·   {words} words",
+            "{place}   ·   {style}   ·   {} pt   ·   {words}",
             self.size() as f64 / POINT as f64
         )
     }

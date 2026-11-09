@@ -82,13 +82,14 @@ impl Ops {
 
     /// Deletes what's left empty above `from`, a container something left:
     /// the highest container that holds nothing but empty containers,
-    /// short of the story.
+    /// short of the story, or of the note it's in.
     fn tidy(&mut self, from: ObjectId) -> Option<()> {
         let root = self.doc.root();
         let mut empty = None;
         let mut at = Some(from);
         while let Some(x) = at
             && x != root
+            && !self.doc.is_note(x)
             && self.doc.block(x).is_some()
             && self.doc.children(x).iter().all(|&c| Some(c) == empty)
         {
@@ -475,7 +476,11 @@ fn rule_after(doc: &Document, p: ObjectId) -> Option<ObjectId> {
     let next = loop {
         match doc.next(at) {
             Some(next) => break next,
-            None => at = doc.parent(at).filter(|&c| c != doc.root())?,
+            None => {
+                at = doc
+                    .parent(at)
+                    .filter(|&c| c != doc.root() && !doc.is_note(c))?
+            }
         }
     };
     let mut at = next;
@@ -936,8 +941,10 @@ fn leave_out(from: &Document, paragraph: ObjectId, out: &mut BTreeSet<ObjectId>)
 
 /// `block` of `from` and everything in it but what's `left` out, as
 /// objects of `b`'s document by IDs fresh there, in reading order, the
-/// block first, its parent `parent`: as Insert Block takes them. `last`
-/// becomes the last paragraph among them, if there's one.
+/// block first, its parent `parent`: as Insert Block takes them. A
+/// paragraph's notes come with it, each by a fresh ID its mark names.
+/// `last` becomes the last paragraph among them, if there's one, but for
+/// those in notes.
 fn copy_of(
     b: &mut Ops,
     from: &Document,
@@ -948,17 +955,31 @@ fn copy_of(
 ) -> Vec<(ObjectId, Object)> {
     let mut objects: Vec<(ObjectId, Object)> = Vec::new();
     let mut index: HashMap<ObjectId, usize> = HashMap::new();
-    let mut stack = vec![(block, parent)];
-    while let Some((id, parent)) = stack.pop() {
+    // What to copy, where, by the ID made for it already if one was, as a
+    // note's is when its mark is copied; and whether it's in a note.
+    let mut stack = vec![(block, parent, None, false)];
+    while let Some((id, parent, made, in_note)) = stack.pop() {
         let mut object = match from.object(id) {
             Some(o @ (Object::Paragraph(_) | Object::Block(_))) => o.clone(),
             _ => continue,
         };
-        let new = b.fresh();
+        let new = made.unwrap_or_else(|| b.fresh());
+        let mut notes = Vec::new();
         match &mut object {
             Object::Paragraph(p) => {
                 p.parent = parent;
-                *last = Some(new);
+                if !in_note {
+                    *last = Some(new);
+                }
+                // Its marks name its notes' copies.
+                for run in &mut p.runs {
+                    if let Some(note) = doc::mark_of(&run.props) {
+                        let copy = b.fresh();
+                        std::sync::Arc::make_mut(&mut run.props)
+                            .insert(keys::NOTE.to_string(), Value::Ref(copy));
+                        notes.push((note, new, Some(copy), true));
+                    }
+                }
             }
             Object::Block(block) => {
                 block.parent = parent;
@@ -973,15 +994,68 @@ fn copy_of(
         }
         index.insert(new, objects.len());
         objects.push((new, object));
+        stack.extend(notes.into_iter().rev());
         stack.extend(
             from.children(id)
                 .iter()
                 .rev()
                 .filter(|c| !left.contains(c))
-                .map(|&c| (c, new)),
+                .map(|&c| (c, new, None, in_note || from.is_note(id))),
         );
     }
     objects
+}
+
+/// Inserts `text` with `runs`, a paragraph's of `from`, into `paragraph`
+/// at `offset`: its notes' marks with copies of their notes, by fresh IDs,
+/// and the text between as text. Returns how long it is.
+fn insert_runs(
+    b: &mut Ops,
+    from: &Document,
+    paragraph: ObjectId,
+    offset: u32,
+    (text, runs): (String, Vec<doc::Run>),
+) -> Option<u32> {
+    let mut at = offset;
+    let mut chars = text.chars();
+    let mut pending = (String::new(), Vec::<doc::Run>::new());
+    let flush = |b: &mut Ops, at: &mut u32, pending: &mut (String, Vec<doc::Run>)| {
+        let len = pending.0.chars().count() as u32;
+        if len > 0 {
+            b.push(Op::InsertText {
+                paragraph,
+                offset: *at,
+                text: std::mem::take(&mut pending.0),
+                runs: std::mem::take(&mut pending.1),
+            })?;
+            *at += len;
+        }
+        Some(())
+    };
+    for run in runs {
+        let piece: String = chars.by_ref().take(run.len as usize).collect();
+        match doc::mark_of(&run.props) {
+            Some(note) => {
+                flush(b, &mut at, &mut pending)?;
+                let mut props = (*run.props).clone();
+                props.remove(keys::NOTE);
+                let objects = copy_of(b, from, note, paragraph, &BTreeSet::new(), &mut None);
+                b.push(Op::InsertNote {
+                    paragraph,
+                    offset: at,
+                    props,
+                    objects,
+                })?;
+                at += 1;
+            }
+            None => {
+                pending.0.push_str(&piece);
+                pending.1.push(run);
+            }
+        }
+    }
+    flush(b, &mut at, &mut pending)?;
+    Some(at - offset)
 }
 
 /// Puts a copy of `block` of `from` in at `point`, which moves on past it.
@@ -1093,19 +1167,9 @@ pub(crate) fn paste(
     }
     let mut b = Ops::new(doc);
     let text_of = |id: ObjectId| from.paragraph(id).map(|p| (p.text.clone(), p.runs.clone()));
-    let insert =
-        |b: &mut Ops, paragraph: ObjectId, offset: u32, (text, runs): (String, Vec<doc::Run>)| {
-            let len = text.chars().count() as u32;
-            if len > 0 {
-                b.push(Op::InsertText {
-                    paragraph,
-                    offset,
-                    text,
-                    runs,
-                })?;
-            }
-            Some(len)
-        };
+    let insert = |b: &mut Ops, paragraph: ObjectId, offset: u32, text| {
+        insert_runs(b, from, paragraph, offset, text)
+    };
     if slice.first == slice.last && (slice.open_start || slice.open_end) {
         let len = insert(&mut b, x, c, text_of(slice.first)?)?;
         let caret = Position {

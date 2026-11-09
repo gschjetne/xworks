@@ -779,7 +779,7 @@ impl Editor {
     /// the Style tab, and a list of the document's definitions to choose
     /// another from (M2's exit, review 7fnfdhb5).
     pub(super) fn list_row(&self) -> Option<Row> {
-        let k = self.index_of(self.focus.paragraph);
+        let k = self.laid_index(self.focus.paragraph);
         let entry = self.laid.entries.get(k)?;
         let list = entry
             .place

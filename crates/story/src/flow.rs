@@ -211,6 +211,7 @@ pub fn note_flow(
             quotes
         },
         path: base.path.clone(),
+        body: base.body,
         note: Some(note),
         ..Place::default()
     };

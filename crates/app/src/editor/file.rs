@@ -86,7 +86,7 @@ impl Editor {
     /// with none, its first line's; `None` while it's empty.
     pub fn derived_name(&self) -> Option<String> {
         let sheet = &self.sheet;
-        let ids = self.ids();
+        let ids = self.main_ids();
         let heading = ids
             .iter()
             .map(|&id| self.paragraph(id))
