@@ -154,6 +154,10 @@ fn untouched_footnotes_are_written_back_byte_for_byte() {
         "One[^a\u{1}b].\n\n[^a\u{1}b]: Odd.\n",
         // Two definitions on a line, neither a note's.
         "[^q]:[^label]: Two on a line.\n\nAfter.\n",
+        // A last line of what's blank but not a space (the fuzz target
+        // found it).
+        "One[^1].\n\n[^1]: First.\n\u{b}\u{b}",
+        "#\u{b}x\n\u{b}\u{b}",
         "One[^a].\n\n> [^q]:[^a]: Two on a line.\n",
         // Two lists a definition keeps apart (the fuzz target found it).
         "1. One[^1]\n\n[^1]: Between two lists.\n\n1. Two\n",

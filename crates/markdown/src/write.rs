@@ -715,7 +715,7 @@ impl<'a> Writer<'a> {
                     // else before.
                     let blank = |r: &Range<usize>| {
                         text[r.clone()]
-                            .trim_matches(['>', ' ', '\t', '\n', '\r'])
+                            .trim_matches(|c: char| c.is_whitespace() || c == '>')
                             .is_empty()
                     };
                     let after = lines.end..line_end(text, lines.end);
@@ -1161,12 +1161,15 @@ impl<'a> Writer<'a> {
         }
     }
 
-    /// Whether the file's text in `range` is blank, but for the notes'
-    /// definitions in it.
-    fn blank_but_notes(&self, range: Range<usize>) -> bool {
+    /// Whether the file's text in `range` is blank, as `str::trim` has
+    /// it, but for the notes' definitions in it, and with `quoted`, the
+    /// marks of the quotes it's in.
+    fn blank_but_notes(&self, range: Range<usize>, quoted: bool) -> bool {
         let text = self.text();
-        // Blank but for the quotes' marks it may be in.
-        let blank = |s: &str| s.trim_matches(['>', ' ', '\t', '\n', '\r']).is_empty();
+        let blank = |s: &str| {
+            s.trim_matches(|c: char| c.is_whitespace() || (quoted && c == '>'))
+                .is_empty()
+        };
         let mut at = range.start;
         for (lines, _, _) in &self.notes {
             if lines.start < at || lines.end > range.end {
@@ -1215,7 +1218,7 @@ impl<'a> Writer<'a> {
                     // Blank, but for notes' definitions, as files keep
                     // them at their ends.
                     let range = src.lines.end..self.file.text.len();
-                    if self.blank_but_notes(range.clone()) {
+                    if self.blank_but_notes(range.clone(), false) {
                         let tail = self.spliced(range, &[]);
                         self.out.push_str(&tail);
                     }
@@ -1223,7 +1226,7 @@ impl<'a> Writer<'a> {
                     // A file of blank lines, as it was.
                     let start = self.file.front.as_ref().map_or(0, |f| f.end);
                     let range = start..self.file.text.len();
-                    if self.blank_but_notes(range.clone()) {
+                    if self.blank_but_notes(range.clone(), false) {
                         let rest = self.spliced(range, &[]);
                         self.out.push_str(&rest);
                     }
@@ -1247,7 +1250,7 @@ impl<'a> Writer<'a> {
                         .notes
                         .iter()
                         .any(|(l, _, _)| l.start >= range.start && l.end <= range.end);
-                    if noted && self.blank_but_notes(range.clone()) {
+                    if noted && self.blank_but_notes(range.clone(), true) {
                         let tail = self.spliced(range, &[]);
                         self.out.push_str(&tail);
                     }
